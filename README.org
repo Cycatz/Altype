@@ -1,11 +1,22 @@
 #+title: Altype
 
-Altype is an inline text helper, serving as a bridge between where you type and
-any tool you already use (LLMs, CLI agents, Emacs, dictionaries, or shell
-scripts).
+Altype is an inline text helper. Press a key wherever you type, and it sends
+your text to a tool you already use (an LLM, a CLI agent, Emacs, a dictionary,
+or a shell script). Then it puts the result back at your cursor.
 
-*Platform:* Linux only, with fcitx5 (IBus support is experimental). Altype does
-not run on macOS or Windows yet.
+*It fits how you already type.*
+
+- If you use an input method (such as [[https://rime.im/][Rime]] for Chinese), keep it. Altype works on
+  top of it, even while you are still composing.
+- If you don't, you don't need to learn one. Altype runs in the background,
+  and you type as usual until you press =Alt+/=.
+
+*Ready to use, and you can change all of it.* It comes with =Alt+/= (rewrite),
+=Alt+,= (menu), and a built-in LLM client (=altype-llm=). You can swap in your
+own tools, keys, and rules for each app.
+
+*Platform:* Linux, through your input method framework (fcitx5 today, IBus
+experimental). Altype does not run on macOS or Windows yet.
 
 *Privacy:* Altype sends nothing while you type. Only when you press a trigger
 key does it read the text at your cursor, and only the plugin you picked gets it.
@@ -13,8 +24,7 @@ key does it read the text at your cursor, and only the plugin you picked gets it
 *How?* Input Method Engines! Because Altype runs inside your input method
 framework, it already has the text access and control the system exposes. You
 never have to copy and paste into another window: it works in every app, opens
-right at your cursor, and swaps in the line you pick, even while you are still
-composing CJK text.
+right at your cursor, and swaps in the line you pick.
 
 For example, I set =Alt+/= to ask an AI to check my text and suggest a few
 options, and I can pick one to rewrite the text I just typed. (That is why it
@@ -22,20 +32,16 @@ is called Altype.)
 
 [[file:docs/demo.png]]
 
-Above: =Alt+/= in fcitx5 in a chat app. Pick an option to replace your text in place.
+Above: =Alt+/= in a chat app. Pick an option to replace your text in place.
 
-Even better, it does not conflict with my existing input method engines (I use
-[[https://rime.im/][Rime]]), even while I am composing.
+And here it is with my input method, Rime:
 
 [[file:docs/demo-ime.png]]
 
 Above: translating while composing in Rime (Bopomofo). Altype reads the underlined preedit text directly.
 
-You can connect whatever tools you want to Altype, like your favorite LLM
-clients or CLI programs. Altype also ships with a built-in LLM client
-(=altype-llm=). With everything going through one place, you can keep your
-history together, set rules per app, and even build things like a personal
-writing coach.
+With everything going through one place, you can also keep your history
+together and even build things like a personal writing coach.
 
 See [[#quick-start][Quick start]] to get started. Enjoy!
 
