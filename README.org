@@ -97,7 +97,9 @@ make install
   it. If fcitx5 is not running yet, enable it first (see
   [[#fcitx5-supported-today][fcitx5 (supported today)]]).
 
-=make uninstall= removes all of it except =libwininfo=.
+=make uninstall= removes the command, the service, and the fcitx5 module. It
+also removes =libwininfo=, but only if =make install= built it; a copy you
+installed some other way stays. Your config in =~/.config/altype/= stays too.
 
 ** 3. Try it without an API key
 
@@ -262,6 +264,9 @@ exact lines it wants to append, and asks before writing (run
   also get the text before the cursor that the app shares, and the window's
   app and title. Local plugins (such as =tr= or a dictionary) send nothing over
   the network.
+- *Password fields:* with fcitx5, Altype stays off in fields the app marks
+  as a password or as private. Its keys go to the app, and it keeps no copy
+  of what you type there.
 - =never_send: true= in =rules:= blocks all plugins and history in matching
   apps (such as password managers).
 - *Secret masking:* known API keys and secret-looking tokens (gitleaks rules)

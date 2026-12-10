@@ -35,6 +35,16 @@ if [ "$need_wininfo" = 1 ]; then
   fi
   python3 "$src/tools/install_capi.py" --prefix "$HOME/.local"
   pkg-config --exists wininfo || { echo "libwininfo built, but pkg-config cannot find it" >&2; exit 1; }
+  # List the files, so make uninstall removes this copy and never one
+  # installed some other way.
+  libdir="$(pkg-config --variable=libdir wininfo)"
+  manifest="${XDG_DATA_HOME:-$HOME/.local/share}/altype/wininfo-files"
+  mkdir -p "$(dirname "$manifest")"
+  {
+    echo "$HOME/.local/include/wininfo.h"
+    ls -d "$libdir"/libwininfo.*
+    echo "$libdir/pkgconfig/wininfo.pc"
+  } > "$manifest"
 fi
 
 echo "==> Installing altype daemon"
