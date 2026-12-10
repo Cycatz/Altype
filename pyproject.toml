@@ -1,7 +1,7 @@
 [project]
 name = "altype"
 version = "0.1.0"
-description = "Inline text helper that bridges where you type with any tool"
+description = "Inline help for text you type or select, in any app. Works like your input method's candidate window."
 readme = {file = "README.org", content-type = "text/plain"}
 license = "MIT"
 requires-python = ">=3.11"

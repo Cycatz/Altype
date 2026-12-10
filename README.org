@@ -19,16 +19,18 @@ place of your text.
 =Alt+,= (menu), and a built-in LLM client (=altype-llm=). You can swap in your
 own tools, keys, and rules for each app.
 
-*Platform:* Linux, through your input method framework (fcitx5 today, IBus
-experimental). Altype does not run on macOS or Windows yet.
+*Platform:* Linux, with fcitx5 (IBus support is experimental). Altype does not
+run on macOS or Windows yet.
 
 *Privacy:* Altype sends nothing while you type. Only when you press a trigger
 key does it read the text at your cursor, and only the plugin you picked gets it.
 
-*How?* Input method frameworks! Because Altype runs inside your input method
-framework, it already has the text access and control the system exposes. You
-never have to copy and paste into another window: it works in every app, opens
-right at your cursor, and swaps in the line you pick.
+*How?* Input method engines! (An input method engine composes the keyboard
+letters you type into CJK characters.) Most apps already share the text around
+your cursor with the input method. Altype runs in the same place, so it can read
+and change that text without accessibility access or clipboard tricks. You never
+have to copy and paste into another window: it opens right at your cursor and
+swaps in the result you pick.
 
 For example, I set =Alt+/= to ask an AI to check my text and suggest a few
 options, and I can pick one to rewrite the text I just typed. (That is why it
