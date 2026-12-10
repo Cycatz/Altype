@@ -1,0 +1,124 @@
+#+title: How Altype works
+
+Technical notes on Altype's architecture, input handling, and plugin model.
+
+* Layers
+
+#+begin_example
+ your app (any)
+    │  keys, text before the cursor, selection
+    ▼
+ fcitx5-altype (C++ module inside fcitx5)
+    │  catches Altype's keys, reads the text and active window,
+    │  draws the list, and applies the edit you pick
+    ▼  JSON lines over a Unix socket
+ altype serve (Python core)
+    │  splits text into sentences and words (ICU), enforces rules and
+    │  secret masking, streams rows, manages keys, edits, and history
+    ▼  stdio (text, lines, JSONL, JSON-RPC 2.0) or Python plugins
+ plugins (altype-llm, CLI agents, Emacs, shell pipes, dictionary, menu)
+#+end_example
+
+* Why an fcitx5 module
+
+On Wayland, a normal application cannot read text in another window, ask
+where the text insertion point is, or replace text inside another app's
+field. The compositor exposes those capabilities only to the active input
+method.
+
+Altype runs as an fcitx5 module, not an input engine:
+
+- Keys pass through Altype *before* the active engine (such as Rime,
+  Chewing, or Mozc), so Altype's shortcuts work beside any input method.
+- By default (=ui.labels: auto=), Altype inherits the active engine's
+  candidate labels instead of overriding them.
+- The active engine's own candidate list stays intact underneath when you
+  close Altype's list.
+- Candidate list placement, text deletion, and text commits all use the
+  standard input method path.
+
+* Reading text
+
+When you press an Altype shortcut, =fcitx5-altype= gathers context in order:
+
+- *Surrounding text:* when the app reports it (GTK, Qt, Firefox), Altype
+  reads the text and selection directly from the field.
+- *Typed-key buffer:* in apps that do not send surrounding text (terminals
+  and some Electron apps), =fcitx5-altype= keeps a local buffer of keys
+  typed since focus entered the window.
+- *Primary selection:* =fcitx5-altype= reads the primary selection through
+  fcitx5's clipboard addon, but only if it changed since your last
+  keystroke, so old selections do not come back.
+- *Clipboard (opt-in):* where =clipboard: true= is enabled (globally under
+  =text:= or per window under =rules:=), Altype also checks text copied
+  since your last keystroke.
+
+The Python core uses ICU (=icu4py=) to split text into sentences and words,
+including dictionary-based word breaking for Chinese and Japanese.
+
+* Active window and foreground process
+
+Place rules (=when:=) match against the active window's =app=, =title=, and
+(inside terminals) the foreground =program=, =args=, =command=, and =cwd=.
+
+=fcitx5-altype= links [[https://github.com/Cycatz/wininfo][libwininfo]] and
+passes fcitx5's existing Wayland connection to it. Compositors like KWin
+grant window-management access to the input method's connection even when
+standalone clients are blocked.
+
+* Daemon protocol and privacy boundary
+
+=fcitx5-altype= talks to =altype serve= using newline-delimited JSON over a
+user-only (=0600=) Unix socket in =$XDG_RUNTIME_DIR/altype.sock=.
+
+Privacy controls apply across all command plugins and built-in plugins:
+
+- =rules.<name>.never_send: true= (and =privacy.never_send=) blocks all
+  command plugins, outbound calls, and history recording in matching apps.
+- Secret masking replaces known API keys and header values everywhere, and
+  masks secret-looking strings using a vendored copy of the gitleaks rules
+  (unless =privacy.mask_secrets: false= or overridden in =rules:=).
+- Per-window overrides under =rules.<name>.plugins.<plugin>= are merged
+  into the plugin's =settings= for that session.
+
+* Writing plugins
+
+Most plugins are external commands or shell pipes configured under
+=plugins:= with =command:= or =pipe:=; see
+[[file:command-plugins.org][command-plugins.org]] for the wire formats
+(=text=, =lines=, =jsonl=, =jsonrpc=).
+
+For small in-process Python plugins, drop a =.py= file into
+=~/.config/altype/plugins/=. Altype loads any =Plugin= subclass defined there
+(files starting with =_= are ignored) and reloads it automatically when the
+file changes:
+
+#+begin_src python
+# ~/.config/altype/plugins/upper.py
+from altype import Candidate, Plugin
+
+class Upper(Plugin):
+    def open(self, s):
+        s.add(Candidate(s.subject.text.upper(), note="shouting"))
+#+end_src
+
+Enable it in =~/.config/altype/config.yaml=:
+
+#+begin_src yaml
+triggers:
+  upper: [Alt+u]
+plugins:
+  upper: {}
+#+end_src
+
+For larger or shareable Python plugins with their own dependencies,
+register an entry point in your plugin package's =pyproject.toml= and
+install it alongside Altype (=uv tool install --editable altype
+--with-editable your-plugin=):
+
+#+begin_src toml
+[project.entry-points."altype.plugins"]
+upper = "my_package:Upper"
+#+end_src
+
+See =src/altype/plugin.py= for the full hook interface.

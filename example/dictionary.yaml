@@ -1,0 +1,7 @@
+# Example settings for the dictionary plugin (dictionary.yaml).
+# Paths to StarDict books without the .ifo extension. Runs locally, no AI.
+books:
+  - ~/dict/cedict/cedict
+  - ~/dict/ecdict/ecdict
+words: 3                      # try the last 3 words joined, then 2, then 1
+senses: 3                     # max replacements per entry

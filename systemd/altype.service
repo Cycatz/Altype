@@ -1,0 +1,14 @@
+[Unit]
+Description=Altype daemon: inline help for text you type or select (fcitx5-altype talks to it)
+After=default.target
+
+[Service]
+Type=simple
+# altype and its plugins, installed with:
+#   uv tool install --editable . (add --with-editable PATH for each extra plugin)
+ExecStart=%h/.local/bin/altype serve -v
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

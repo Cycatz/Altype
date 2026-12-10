@@ -1,0 +1,261 @@
+#+title: Command plugins (plumber spec v1)
+
+Any executable or shell command can be an Altype plugin. Configure it under
+=plugins:= in =config.yaml= with =command:= (like MCP and ACP), or use =pipe:=
+as a shorthand for plain-text shell one-liners:
+
+#+begin_src yaml
+triggers:
+  fix: [Alt+f]
+  upper: [Alt+u]
+
+plugins:
+  fix:
+    title: Spell check
+    command: ./scripts/fix.py
+    args: [--strict]
+    env:
+      LANG: en_US.UTF-8
+    scope: word
+  upper:
+    title: UPPERCASE
+    pipe: "tr a-z A-Z"
+#+end_src
+
+=pipe: "tr a-z A-Z"= is a shorthand for:
+
+#+begin_src yaml
+command: sh
+args: [-c, "tr a-z A-Z"]
+protocol: text
+#+end_src
+
+Altype handles reading text from the app, finding the sentence or word, drawing
+the list, streaming rows, and applying the edit. Your command turns input text
+into output rows.
+
+* Config keys
+
+# BEGIN: generated command-keys
+| Key          | Default                      | Meaning                                                                                                    |
+|--------------+------------------------------+------------------------------------------------------------------------------------------------------------|
+| =command=    | (either =command= or =pipe=) | Program to run directly (no shell). Relative paths like =./scripts/fix.py= resolve from the config folder. |
+| =args=       | =[]=                         | List of string arguments passed to =command=.                                                              |
+| =env=        | ={}=                         | Extra environment variables merged into the process environment.                                           |
+| =pipe=       | (either =command= or =pipe=) | Shorthand: runs a shell command string via =/bin/sh -c= with default =protocol: text=.                     |
+| =protocol=   | =jsonl= (=text= for =pipe=)  | Wire format: =jsonl=, =text=, =lines=, =jsonrpc=.                                                          |
+| =scope=      | =auto=                       | Which text to send and replace by default: =auto=, =sentence=, =word=, =selection=.                        |
+| =title=      | plugin name                  | Display name in the menu.                                                                                  |
+| =verb=       | =""=                         | Header prefix before your text (for example, ="Check"=).                                                   |
+| =status=     | "<title>..."                 | Status line shown while the command runs (set =""= to hide).                                               |
+| =timeout=    | =15=                         | Seconds before Altype stops the command.                                                                   |
+| =needs_text= | =true=                       | Set =false= if the command can run with no text before the cursor or selected.                             |
+| =judges=     | =false=                      | Set =true= if the command emits a =verdict= (shows the "Keep yours" row).                                  |
+| =when=       | (any)                        | Standard Altype place filter.                                                                              |
+| =settings=   | ={}=                         | Plugin-specific settings sent in JSONL/JSON-RPC =settings= (deep-merged with =use:=).                      |
+# END: generated command-keys
+
+Put plugin-specific options under =settings:=; Altype forwards them in the
+=settings= field of JSONL and JSON-RPC requests, and deep-merges =settings:=
+when using =use:=. Any other unknown key at the top of a command plugin block is
+reported by =altype check=.
+
+* Wire format: =protocol: jsonl=
+
+** Stdin (one JSON object, then EOF)
+
+#+begin_src json
+{
+  "v": 1,
+  "text": "I has a apple",
+  "scope": "sentence",
+  "before": "Hi. I has a apple",
+  "selection": "",
+  "composing": "",
+  "app": "firefox",
+  "window": {"program": "firefox", "title": "..."},
+  "settings": {}
+}
+#+end_src
+
+** Stdout (JSON Lines, streamed)
+
+Write one JSON object per line and flush after each line. Rows appear in the
+list as they arrive. Empty lines are ignored.
+
+Candidate row (pickable replacement):
+
+#+begin_src json
+{"text": "I have an apple", "note": "grammar", "tag": "fix"}
+#+end_src
+
+| Field     | Required | Meaning                                                                   |
+|-----------+----------+---------------------------------------------------------------------------|
+| =text=    | yes      | Replacement text to insert when picked.                                   |
+| =note=    | no       | Short comment under the candidate.                                        |
+| =tag=     | no       | Small label on the right (defaults to the plugin's name).                 |
+| =tone=    | no       | Icon hint: =chat=, =daily=, =formal=, =both=, or =""=.                    |
+| =scope=   | no       | Override scope for this row: =auto=, =sentence=, =word=, or =selection=.  |
+| =display= | no       | Text shown in the list if different from =text=.                          |
+| =lines=   | no       | Extra detail lines (list of strings).                                     |
+| =group=   | no       | Row group (=new= by default).                                             |
+
+Info row (read-only line, not pickable):
+
+#+begin_src json
+{"info": "has -> have", "note": "subject-verb agreement", "tag": ""}
+#+end_src
+
+Verdict (optional judgment on the user's text; set =judges: true= in config):
+
+#+begin_src json
+{"verdict": {"ok": false, "comment": "1 grammar issue"}}
+#+end_src
+
+* Wire formats: =protocol: text= and =protocol: lines=
+
+- =protocol: text=: Altype writes =text= (plain UTF-8) to stdin. When the
+  command finishes, stdout (with trailing newline stripped) becomes one
+  candidate row.
+- =protocol: lines=: Altype writes =text= (plain UTF-8) to stdin. Each
+  non-empty stdout line becomes a candidate row as it is flushed.
+
+Both work with either =command:= or =pipe:=.
+
+* Wire format: =protocol: jsonrpc= (long-running server)
+
+For plugins that load heavy data (dictionaries, local models) or support
+follow-up details (=→=). Uses newline-delimited JSON-RPC 2.0 over stdio, like
+MCP and ACP:
+
+#+begin_src yaml
+plugins:
+  dict:
+    command: ./scripts/dict-server.py
+    args: [--stdio]
+    protocol: jsonrpc
+#+end_src
+
+1. Startup (=initialize=): Altype starts the server once on load and sends:
+   #+begin_src json
+   {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"v": 1, "name": "dict", "settings": {}}}
+   #+end_src
+   The server replies with optional defaults (=title=, =verb=, =judges=, =needs_text=):
+   #+begin_src json
+   {"jsonrpc": "2.0", "id": 1, "result": {"title": "Dictionary"}}
+   #+end_src
+2. Open (=altype/open=): Altype sends the request with a ="session"= ID. The
+   server can stream rows as notifications while working:
+   #+begin_src json
+   {"jsonrpc": "2.0", "method": "altype/row", "params": {"session": "1", "row": {"text": "hello", "note": "greeting"}}}
+   #+end_src
+   Then reply to the request (optionally with extra ="rows"=):
+   #+begin_src json
+   {"jsonrpc": "2.0", "id": 2, "result": {}}
+   #+end_src
+3. Details (=altype/details=): When the user presses =→= on a row, Altype sends
+   ={"session": "1", "row": {"id": "...", "text": "...", "data": {...}}}=
+   (=row: null= for "Keep yours"). The server replies ={"lines": ["..."]}=.
+4. Cancel (=altype/cancel=): If the user closes the list while =altype/open= is
+   still running, Altype sends a notification ={"session": "1"}=.
+5. Shutdown (=shutdown=): On reload or exit, Altype sends a =shutdown=
+   notification and closes stdin.
+
+* Lifecycle and errors
+
+- Commands run on a worker thread with working directory set to the config
+  file's folder.
+- If the user closes the list (Esc or picks another row) while the command is
+  still running, Altype terminates the process.
+- If the command exits non-zero and produced no rows, the first line of stderr
+  is shown as an info row.
+- =altype check= validates =command=, =args=, =env=, =pipe=, =protocol=,
+  =scope=, and =timeout=, and checks that =command= exists and is executable.
+
+* Built-in example: =altype-llm=
+
+Altype ships a standalone =altype-llm= command that speaks =protocol: jsonrpc=
+by default (or =protocol: jsonl= with =--jsonl=), reading model and instruction
+settings from =llm.yaml= (or =$ALTYPE_LLM_CONFIG=) and supporting OpenAI,
+Anthropic, and Gemini:
+
+# BEGIN: generated llm-presets
+| Preset      | Default title  |
+|-------------+----------------|
+| =rewrite=   | Rewrite        |
+| =fix=       | Fix grammar    |
+| =shorten=   | Shorten        |
+| =polite=    | Make it polite |
+| =translate= | Translate      |
+| =ask=       | Ask            |
+# END: generated llm-presets
+
+#+begin_src yaml
+plugins:
+  rewrite:
+    command: altype-llm
+    protocol: jsonrpc
+    settings:
+      action: rewrite
+      instruction_paths: [~/notes/ai-instructions, ~/.claude/skills]
+      instructions: [no-em-dash, english-voice]
+  ask:
+    use: rewrite
+    settings:
+      action: ask
+
+rules:
+  git-commit:
+    when: {program: "^(n?vim|hx)$", args: COMMIT_EDITMSG}
+    plugins:
+      rewrite:
+        add_instructions: [commit-style]
+#+end_src
+
+Instruction names resolve to =<name>.md= or =<name>/SKILL.md= in
+=instruction_paths= (or built-in =no-em-dash=). YAML frontmatter between =---=
+lines is stripped, and files are reread when modified. Set =instructions: []= to
+disable built-in instructions.
+
+* Importing and overriding with =use:=
+
+Any plugin entry can inherit from a YAML file or another plugin with =use:=,
+overriding only the keys you specify:
+
+#+begin_src yaml
+plugins:
+  llm-base: llm-base.yaml
+  llm-formal:
+    use: llm-base
+    system: "Rewrite in a formal tone."
+  custom-pipe:
+    use: base-pipe.yaml
+    scope: word
+#+end_src
+
+* Example: calling Emacs =gptel= with zero plugin code
+
+Because =pipe: |= runs multi-line shell scripts, you can connect Altype to a
+running Emacs daemon (=M-x server-start=) using only built-in =gptel-request=:
+
+#+begin_src yaml
+plugins:
+  emacs-gptel:
+    title: Emacs gptel
+    pipe: |
+      text=$(jq -Rs .)
+      emacsclient --eval "
+      (let ((done nil) (chunks nil) (err nil) (deadline (+ (float-time) 25)) (gptel-use-tools nil))
+        (gptel-request $text
+          :system \"Rewrite clearly and naturally. Return only the rewritten text.\"
+          :stream t
+          :callback (lambda (r info)
+                      (cond ((stringp r) (push r chunks))
+                            ((eq r t) (setq done t))
+                            ((null r) (setq err (or (plist-get info :status) \"failed\") done t)))))
+        (while (and (not done) (< (float-time) deadline))
+          (accept-process-output nil 0.05))
+        (if err (error \"%s\" err) (string-trim (apply #'concat (nreverse chunks)))))
+      " | jq -r .
+    timeout: 30
+#+end_src

@@ -1,0 +1,85 @@
+name: Clean install
+
+# Runs the README's Quick start on fresh distros: install the packages it
+# lists, run `make install`, then test with a local plugin and the full test
+# suite (including fcitx5 end to end on a private D-Bus).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 5 * * 1" # weekly, to catch distro package changes
+
+jobs:
+  install:
+    # Only in the public repo.
+    if: github.repository == 'Cycatz/altype'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: ubuntu
+            image: ubuntu:24.04
+            packages: >-
+              apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y
+              fcitx5 libfcitx5core-dev fcitx5-modules-dev libjson-c-dev libwayland-dev
+              cmake pkg-config git python3 build-essential curl ca-certificates dbus
+          - distro: fedora
+            image: fedora:latest
+            packages: >-
+              dnf install -y fcitx5 fcitx5-devel json-c-devel wayland-devel
+              cmake pkgconf git python3 gcc-c++ curl dbus-daemon
+          - distro: arch
+            image: archlinux:latest
+            packages: >-
+              pacman -Syu --noconfirm fcitx5 json-c wayland cmake pkgconf git python
+              base-devel curl
+    name: ${{ matrix.distro }}
+    container: ${{ matrix.image }}
+    env:
+      ALTYPE_CONFIG: /tmp/altype/config.yaml
+      ALTYPE_SOCK: /tmp/altype/altype.sock
+    steps:
+      - name: Install the README's packages
+        run: ${{ matrix.packages }}
+
+      - uses: actions/checkout@v4
+
+      - name: Install uv and Rust
+        shell: bash
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: make install
+        run: make install
+
+      - name: The fcitx5 addon points at the built module
+        shell: bash
+        run: |
+          conf="${XDG_DATA_HOME:-$HOME/.local/share}/fcitx5/addon/altype.conf"
+          cat "$conf"
+          lib="$(sed -n 's/^Library=//p' "$conf")"
+          test -f "$lib.so"
+
+      - name: Smoke test without an API key
+        shell: bash
+        run: |
+          mkdir -p /tmp/altype
+          altype serve &
+          for _ in $(seq 50); do [ -S "$ALTYPE_SOCK" ] && break; sleep 0.1; done
+          test -f "$ALTYPE_CONFIG"   # the daemon wrote the starter config
+          # The README's step 3: add a local plugin under plugins:.
+          sed -i 's/^  menu: {}$/&\n  upper:\n    title: UPPERCASE\n    pipe: "tr a-z A-Z"/' "$ALTYPE_CONFIG"
+          grep -q UPPERCASE "$ALTYPE_CONFIG"
+          altype check
+          altype try "hello there" -p upper | tee /tmp/altype/try.txt
+          grep -q "HELLO THERE" /tmp/altype/try.txt
+
+      - name: Tests, with fcitx5 end to end
+        run: uv run pytest -v -rs

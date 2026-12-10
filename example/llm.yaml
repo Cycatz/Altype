@@ -1,0 +1,19 @@
+# Example model and instruction config for altype-llm:
+# copy to ~/.config/altype/llm.yaml (or point $ALTYPE_LLM_CONFIG at it).
+
+api: anthropic                       # openai | anthropic | gemini
+model: claude-haiku-4-5
+api_key_file: ~/.config/altype/key   # or api_key_command, or ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY
+# base_url: https://api.openai.com/v1
+
+# Shared instruction files (name.md or name/SKILL.md; YAML frontmatter stripped):
+# instruction_paths: [~/notes/ai-instructions, ~/.claude/skills]
+# instructions: [no-em-dash, my-voice]
+
+# Optional named profiles (select with settings.profile or --profile):
+# default: fast
+# profiles:
+#   fast:
+#     model: claude-haiku-4-5
+#   smart:
+#     model: claude-sonnet-4-5

@@ -1,0 +1,300 @@
+#+title: Altype
+
+Altype is an inline text helper, serving as a bridge between where you type and
+any tool you already use (LLMs, CLI agents, Emacs, dictionaries, or shell
+scripts).
+
+*Platform:* Linux only, with fcitx5 (IBus support is experimental). Altype does
+not run on macOS or Windows yet.
+
+*Privacy:* Altype sends nothing while you type. Only when you press a trigger
+key does it read the text at your cursor, and only the plugin you picked gets it.
+
+*How?* Input Method Engines! Because Altype runs inside your input method
+framework, it already has the text access and control the system exposes. You
+never have to copy and paste into another window: it works in every app, opens
+right at your cursor, and swaps in the line you pick, even while you are still
+composing CJK text.
+
+For example, I set =Alt+/= to ask an AI to check my text and suggest a few
+options, and I can pick one to rewrite the text I just typed. (That is why it
+is called Altype.)
+
+[[file:docs/demo.png]]
+
+Above: =Alt+/= in fcitx5 in a chat app. Pick an option to replace your text in place.
+
+Even better, it does not conflict with my existing input method engines (I use
+[[https://rime.im/][Rime]]), even while I am composing.
+
+[[file:docs/demo-ime.png]]
+
+Above: translating while composing in Rime (Bopomofo). Altype reads the underlined preedit text directly.
+
+You can connect whatever tools you want to Altype, like your favorite LLM
+clients or CLI programs. Altype also ships with a built-in LLM client
+(=altype-llm=). With everything going through one place, you can keep your
+history together, set rules per app, and even build things like a personal
+writing coach.
+
+See [[#quick-start][Quick start]] to get started. Enjoy!
+
+* Quick start
+:PROPERTIES:
+:CUSTOM_ID: quick-start
+:END:
+
+Altype supports *fcitx5* out of the box. If your desktop uses *IBus* (such as
+GNOME), you can switch to fcitx5 or try the experimental IBus support. See
+[[#input-method-setup-fcitx5-and-ibus][Input method setup (fcitx5 and IBus)]]
+first.
+
+If you use a coding agent (Claude Code, Codex, Antigravity, opencode, Hermes
+Agent), point it at [[file:docs/agent-setup.md][docs/agent-setup.md]] to
+install and configure Altype with you.
+
+** 1. Install the build dependencies
+:PROPERTIES:
+:CUSTOM_ID: 1-install-the-build-dependencies
+:END:
+
+You need fcitx5 with its dev headers, =json-c=, =wayland-client=, =cmake=,
+=pkg-config=, a C++ compiler, =git=, Python 3, [[https://docs.astral.sh/uv/][uv]], and Rust 1.85
+or newer (=cargo=):
+
+#+begin_src sh
+# Debian / Ubuntu
+sudo apt install fcitx5 libfcitx5core-dev fcitx5-modules-dev libjson-c-dev libwayland-dev cmake pkg-config git python3 build-essential curl
+# Fedora
+sudo dnf install fcitx5 fcitx5-devel json-c-devel wayland-devel cmake pkgconf git python3 gcc-c++ curl
+# Arch
+sudo pacman -S fcitx5 json-c wayland cmake pkgconf git python base-devel curl
+# uv and Rust (any distro)
+curl -LsSf https://astral.sh/uv/install.sh | sh
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+#+end_src
+
+Rust builds [[https://github.com/Cycatz/wininfo][libwininfo]], the library that
+tells Altype which app you are typing in. =make install= builds it into
+=~/.local= for you if it is missing.
+
+** 2. Install Altype
+
+#+begin_src sh
+git clone https://github.com/Cycatz/altype.git
+cd altype
+make install
+#+end_src
+
+=make install= first lists any missing dependency and stops. Then it:
+
+- builds =libwininfo= into =~/.local= if it is not there yet;
+- installs the =altype= command with =uv tool=;
+- installs and starts the =altype= systemd user service (=altype serve=). On
+  its first start, it writes a starter =~/.config/altype/config.yaml= with
+  =Alt+/= (rewrite) and =Alt+,= (menu);
+- builds the fcitx5 module and reloads fcitx5, so you do not need to restart
+  it. If fcitx5 is not running yet, enable it first (see
+  [[#fcitx5-supported-today][fcitx5 (supported today)]]).
+
+=make uninstall= removes all of it except =libwininfo=.
+
+** 3. Try it without an API key
+
+Add a local plugin under =plugins:= in =~/.config/altype/config.yaml= (Altype
+rereads the file when it changes):
+
+#+begin_src yaml
+  upper:
+    title: UPPERCASE
+    pipe: "tr a-z A-Z"
+#+end_src
+
+Test it in the terminal with =altype try "hello there" -p upper=. Then type a
+sentence in any app, press =Alt+,= (menu), and pick *UPPERCASE*. If your text
+changes in place, fcitx5, the daemon, and the module all work.
+
+** 4. Set up the LLM
+
+Create =~/.config/altype/llm.yaml= for =altype-llm= (OpenAI, Anthropic,
+Gemini, or any OpenAI-compatible server):
+
+#+begin_src yaml
+api: anthropic                       # openai | anthropic | gemini
+model: claude-haiku-4-5
+api_key_file: ~/.config/altype/key   # or ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY
+#+end_src
+
+** 5. Try the LLM
+
+Check your config and test from the terminal without fcitx5:
+
+#+begin_src sh
+altype check
+altype try "i cant sleep tonight, maybe i drink too much coffee" -p rewrite
+#+end_src
+
+Then press =Alt+/= after a sentence in any app. If nothing happens, run
+=systemctl --user status altype= and =fcitx5-diagnose=.
+
+* Example Config
+
+One short =~/.config/altype/config.yaml= turns any program into an inline
+plugin, and adapts automatically to the app you are typing in:
+
+#+begin_src yaml
+triggers:
+  rewrite: [Alt+slash]
+  menu: [Alt+comma]
+
+plugins:
+  # 1. Built-in LLM runner (OpenAI, Anthropic, Gemini) with shared SKILL.md instructions
+  rewrite:
+    command: altype-llm
+    protocol: jsonrpc
+    settings:
+      action: rewrite
+      instruction_paths: [~/.claude/skills]
+      instructions: [no-em-dash, my-voice]
+
+  # 2. Reuse a plugin with `use:` (deep-merges `settings:`)
+  fix:
+    use: rewrite
+    settings:
+      action: fix
+
+  # 3. Call an AI coding agent CLI directly
+  claude-polish:
+    title: Claude polish
+    command: claude
+    args: [-p, "Fix grammar and make this concise. Return only the revised text."]
+    protocol: text
+    timeout: 30
+
+  # 4. Pipe into your running Emacs daemon (gptel, org, or any Elisp)
+  emacs-gptel:
+    title: Emacs gptel
+    pipe: 'emacsclient --eval "(my-gptel-rewrite $(jq -Rs .))" | jq -r .'
+    timeout: 30
+
+  # 5. Any shell one-liner (or offline StarDict dictionary)
+  upper:
+    title: UPPERCASE
+    pipe: "tr a-z A-Z"
+    scope: word
+  dictionary: dictionary.yaml       # offline StarDict lookup, settings in its own file
+  menu: {}                          # built-in menu, no settings
+
+# Context-aware rules: same hotkey, different behavior per app
+rules:
+  passwords:
+    when: {app: "keepassxc|bitwarden|1password"}
+    never_send: true
+  coding-agents:
+    when: {program: "^(claude|codex|opencode|hermes)$"}
+    clipboard: true                 # terminals hide the text around the cursor: read copied text
+  work-email:
+    when: {app: "thunderbird|mutt"}
+    plugins:
+      rewrite:
+        system: "Rewrite in a formal, polite tone."
+  git-commit:
+    when: {program: "^(n?vim|hx)$", args: COMMIT_EDITMSG}
+    plugins:
+      rewrite:
+        add_instructions: [commit-style]
+#+end_src
+
+Altype handles reading text from the app, finding the sentence or word, masking
+secrets, enforcing =never_send=, streaming rows, and applying the edit. Your
+plugin just turns input text into output rows.
+
+See [[file:docs/config-schema.org][docs/config-schema.org]] for every config
+option and [[file:docs/command-plugins.org][docs/command-plugins.org]] for
+the command, pipe, JSONL, JSON-RPC 2.0, and self-contained Emacs =gptel= specs.
+
+* Input method setup (fcitx5 and IBus)
+:PROPERTIES:
+:CUSTOM_ID: input-method-setup-fcitx5-and-ibus
+:END:
+
+** fcitx5 (supported today)
+:PROPERTIES:
+:CUSTOM_ID: fcitx5-supported-today
+:END:
+
+Altype plugs into *fcitx5* (works with a plain keyboard layout; no CJK engine
+needed):
+
+- *KDE Plasma (Wayland):* System Settings -> Keyboard -> Virtual Keyboard ->
+  select *Fcitx 5*, then log out and back in. Do not set =GTK_IM_MODULE= or
+  =QT_IM_MODULE= globally.
+- *Sway, Hyprland, other Wayland compositors:* start =fcitx5 -d= with your
+  session; set =XMODIFIERS=@im=fcitx= for XWayland apps.
+- *X11:* start =fcitx5 -d= and export =GTK_IM_MODULE=fcitx=,
+  =QT_IM_MODULE=fcitx=, and =XMODIFIERS=@im=fcitx=.
+- *GNOME (Wayland):* requires extra fcitx5 setup (such as Kimpanel).
+
+For build requirements, see [[#1-install-the-build-dependencies][Quick start]].
+Run =fcitx5-diagnose= if keys do not trigger.
+
+** IBus (experimental)
+
+IBus support is experimental for desktops that default to IBus (such as GNOME
+Wayland), using an =ibus-rime= Lua plugin that works alongside Rime without
+replacing your input method:
+
+#+begin_src sh
+make install-ibus
+#+end_src
+
+If =ibus-rime= is not installed yet, the installer prints the package command
+for your distro and stops. If =ibus-rime= is already installed, it reads your
+existing Rime YAML config (=rime.lua= and =<schema>.custom.yaml=), shows the
+exact lines it wants to append, and asks before writing (run
+=uv run python tools/install_ibus_rime.py --dry-run= to preview only).
+
+* Privacy
+
+- *Nothing leaves while you type.* Altype is not a keylogger. It reads text
+  only when you press a trigger key. Then the plugin you picked gets the
+  current sentence, word, or selection. JSON plugins (such as =altype-llm=)
+  also get the text before the cursor that the app shares, and the window's
+  app and title. Local plugins (such as =tr= or a dictionary) send nothing over
+  the network.
+- =never_send: true= in =rules:= blocks all plugins and history in matching
+  apps (such as password managers).
+- *Secret masking:* known API keys and secret-looking tokens (gitleaks rules)
+  are masked before text leaves Altype or enters history.
+- =altype try ... --dry-run= shows what would leave without sending anything.
+- =history:= is off by default (mode 600 JSONL when enabled; never recorded in
+  =never_send= apps). The daemon log never records your text.
+
+* Documentation
+
+- [[file:docs/config-schema.org][docs/config-schema.org]]: full =config.yaml=
+  and =rules:= schema (auto-generated from code).
+- [[file:docs/command-plugins.org][docs/command-plugins.org]]: =command:=,
+  =pipe:=, JSONL, JSON-RPC 2.0, =use:=, =altype-llm=, and Emacs =gptel= guide.
+- [[file:docs/how-it-works.org][docs/how-it-works.org]]: architecture, Wayland
+  input handling, window detection, and Python plugin API.
+- [[file:docs/agent-setup.md][docs/agent-setup.md]]: step-by-step setup guide
+  for AI coding agents.
+- [[file:example/][example/]]: annotated sample configs.
+
+* Disclaimer
+
+Altype is still early, so config keys and plugin interfaces can change. Put
+password managers under =rules:= with =never_send: true=.
+
+* Motivation
+
+I use polishing, translation, and similar tools a lot, sometimes with AI, but
+it gets troublesome to copy, paste, and open multiple apps every time. As an
+input method engine user, I am already used to composing characters and picking
+from a candidate list. The system already gives input method engines the access
+and control they need, so it felt like a natural place to turn into a frontend.
+
+* License
+
+MIT. See [[file:LICENSE][LICENSE]].

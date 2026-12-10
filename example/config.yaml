@@ -1,0 +1,69 @@
+# Example top-level config: copy to ~/.config/altype/config.yaml
+# Run `altype check` to validate. Altype reloads this file when it changes.
+# Lines marked `careful` send or store more of your text.
+
+triggers:                     # which key triggers which plugin
+  rewrite: [Alt+slash]        # default
+  menu: [Alt+comma]           # default: reach every other plugin for the same text
+  # dictionary: [Alt+period]  # optional shortcut
+
+keys:                         # navigation inside a list (defaults shown)
+  down: [Down]
+  up: [Up]
+  pick: [Return, KP_Enter]
+  pick-label: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+  keep: [0]                   # keep your original text
+  more: [Right]               # expand details for a row
+  less: [Left]
+  close: [Escape]
+
+ui:
+  labels: auto                # auto: keep your input method's labels; override: always use pick-label
+
+# history:                    # careful: records your text, window titles, and picks on disk
+#   keep: 14d                 # days, weeks (2w), or forever
+
+plugins:                      # enabled plugins, in order
+  rewrite:
+    command: altype-llm
+    protocol: jsonrpc
+    settings:
+      action: rewrite
+  fix:
+    use: rewrite
+    settings:
+      action: fix
+  shorten:
+    use: rewrite
+    settings:
+      action: shorten
+  polite:
+    use: rewrite
+    settings:
+      action: polite
+  translate:
+    use: rewrite
+    settings:
+      action: translate
+  ask:
+    use: rewrite
+    settings:
+      action: ask
+  # upper:
+  #   title: UPPERCASE
+  #   pipe: "tr a-z A-Z"
+  dictionary: dictionary.yaml
+  menu: {}
+
+rules:                        # per-window overrides (all matching rules apply)
+  passwords:
+    when: {app: "keepassxc|bitwarden|1password"}
+    never_send: true
+  # terminal:
+  #   when: {program: "^(claude|codex|opencode|hermes)$"}
+  #   clipboard: true         # careful: reads text you copied; the clipboard can hold a password
+  # work-email:
+  #   when: {app: "thunderbird|mutt"}
+  #   plugins:
+  #     rewrite:
+  #       system: "Rewrite in a formal, polite tone."

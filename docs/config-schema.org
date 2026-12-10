@@ -1,0 +1,132 @@
+#+title: Altype config schema (config.yaml)
+
+=config.yaml= (in =~/.config/altype/config.yaml= by default) holds global
+defaults at the top level and per-window overrides under =rules:=.
+
+#+begin_src yaml
+triggers:
+  rewrite: [Alt+slash]
+  menu: [Alt+comma]
+
+keys:
+  down: [Down, Tab]
+  up: [Up, Shift+Tab]
+  close: [Escape, Control+g]
+
+ui:
+  labels: auto          # auto (keep IM labels) | override (use pick-label)
+  hints: bottom         # bottom | top | off
+  max_chars: 76         # 0 = no wrap
+
+privacy:
+  mask_secrets: true    # mask API keys/tokens before sending or recording
+
+text:
+  split_lowercase: true
+  clipboard: false
+
+history:
+  keep: 14d             # days (14d), weeks (2w), or forever
+
+plugins:
+  rewrite:
+    command: altype-llm
+    protocol: jsonrpc
+    settings:
+      action: rewrite
+  fix:
+    use: rewrite
+    settings:
+      action: fix
+  dictionary: dictionary.yaml
+  menu: {}
+
+rules:                  # per-window overrides (all matching rules apply in order)
+  passwords:
+    when: {app: "keepassxc|bitwarden|1password"}
+    never_send: true
+  claude-code:
+    when: {program: ^(claude|agy)$}
+    clipboard: true
+  work-email:
+    when: {app: "thunderbird|mutt"}
+    plugins:
+      rewrite:
+        system: "Rewrite in a formal, polite tone."
+#+end_src
+
+* Top-level sections
+
+# BEGIN: generated config-sections
+| Section    | Required | Purpose                                                                                                                                              |
+|------------+----------+------------------------------------------------------------------------------------------------------------------------------------------------------|
+| =triggers= | no       | Maps plugin names to hotkey lists (for example =rewrite: [Alt+slash]=).                                                                              |
+| =keys=     | no       | Navigation keys inside the list (=down=, =up=, =pick=, =pick-label=, =keep=, =more=, =less=, =close=).                                               |
+| =ui=       | no       | List appearance: =labels= (=auto=, =override=, default =auto=), =hints= (=bottom=, =top=, =off=, default =bottom=), =max_chars= (int, default =76=). |
+| =privacy=  | no       | Global privacy defaults: =mask_secrets= (bool, default =true=), =never_send= (rule map).                                                             |
+| =text=     | no       | Input text reading and sentence splitting (=split_lowercase=, =abbreviations=, =clipboard=).                                                         |
+| =history=  | no       | Session history on disk (off if omitted): =record=, =keep=, =dir=, =rules=; default keep =14d=.                                                      |
+| =plugins=  | no       | Enabled plugins in menu order. Each entry is inline, a =.yaml= path, or uses =use:= to inherit from a =.yaml= file or another plugin.                |
+| =rules=    | no       | Named per-window overrides. Every rule whose =when:= matches the active window applies in order.                                                     |
+# END: generated config-sections
+
+* =rules:= schema
+
+Each entry under =rules:= is a named rule with =when:= filters and one or more
+outcome keys:
+
+** =when:= filters
+
+# BEGIN: generated rule-filters
+| Filter (=when:=) | Type          | Matches against                                                           |
+|------------------+---------------+---------------------------------------------------------------------------|
+| =app=            | regex or list | App name or Wayland app_id (for example =firefox=, =keepassxc=).          |
+| =title=          | regex or list | Active window title.                                                      |
+| =program=        | regex or list | Foreground process name inside a terminal (for example =claude=, =nvim=). |
+| =args=           | regex or list | Arguments passed to the foreground program.                               |
+| =command=        | regex or list | Full command line of the foreground program.                              |
+| =cwd=            | regex or list | Current working directory of the foreground program.                      |
+# END: generated rule-filters
+
+** Outcome keys
+
+# BEGIN: generated rule-outcomes
+| Outcome key       | Type        | Effect                                                              |
+|-------------------+-------------+---------------------------------------------------------------------|
+| =never_send=      | bool        | Block external plugins and history recording in this window.        |
+| =mask_secrets=    | bool        | Override global secret masking for this window.                     |
+| =clipboard=       | bool        | Read copied text as the selection in this window.                   |
+| =split_lowercase= | bool        | Override sentence splitting after lowercase words.                  |
+| =abbreviations=   | list of str | Override abbreviations that do not end a sentence.                  |
+| =record=          | bool        | Override history recording in this window.                          |
+| =plugins=         | map         | Per-plugin setting overrides merged on top of each plugin's config. |
+# END: generated rule-outcomes
+
+#+begin_src yaml
+rules:
+  <rule-name>:
+    when:
+      app: "<regex>"          # or list of regexes (any matches)
+      title: "<regex>"
+      program: "<regex>"
+      args: "<regex>"
+      command: "<regex>"
+      cwd: "<regex>"
+    never_send: true          # block external plugins and history
+    mask_secrets: false       # override secret masking
+    clipboard: true           # read copied text as selection
+    split_lowercase: false    # override sentence splitting
+    abbreviations: [e.g, vs]  # override abbreviations
+    record: false             # override history recording
+    plugins:                  # per-plugin setting overrides for this window
+      <plugin-name>:
+        <key>: <value>
+#+end_src
+
+- All conditions inside =when:= must match (logical AND); a list of patterns on
+  one field matches if any pattern matches (logical OR).
+- All matching rules apply in order; later rules override earlier ones.
+- =plugins.<name>= overrides are merged on top of that plugin's settings for
+  the session, so every plugin (including =command:=, =pipe:=, and =jsonrpc=)
+  gets per-window settings automatically.
+- =altype check= validates every section, rule key, regex, and plugin config.

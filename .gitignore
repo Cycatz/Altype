@@ -1,0 +1,7 @@
+__pycache__/
+.venv/
+.pytest_cache/
+fcitx5-altype/build/
+fcitx5-altype/compile_commands.json
+.public/
+*.swp
