@@ -341,6 +341,10 @@ public:
             fcitx::EventType::InputContextCommitString, fcitx::EventWatcherPhase::Default,
             [this](fcitx::Event &event) {
                 auto &commit = static_cast<fcitx::CommitStringEvent &>(event);
+                if (isSecret(commit.inputContext())) {
+                    typed_.clear();
+                    return;
+                }
                 for (uint32_t c : toU32(commit.text())) {
                     typed_.push_back(c);
                 }
@@ -414,6 +418,11 @@ private:
 
     // ---- keys ----
 
+    // Password and other sensitive fields: never read, remember, or open there.
+    static bool isSecret(fcitx::InputContext *ic) {
+        return ic->capabilityFlags().testAny(fcitx::CapabilityFlag::PasswordOrSensitive);
+    }
+
     static std::string composingText(fcitx::InputContext *ic) {
         auto &panel = ic->inputPanel();
         // The client preedit has the converted text (睡); the panel preedit
@@ -434,6 +443,13 @@ private:
             loadBindings(false);
         }
         auto *ic = keyEvent.inputContext();
+        if (isSecret(ic)) {
+            typed_.clear();
+            if (shown_) {
+                hide(ic, "focus");
+            }
+            return; // the key goes to the app
+        }
         const auto &key = keyEvent.key();
         const std::string opener = bindings_.opener(key);
 
@@ -714,6 +730,10 @@ private:
             return;
         }
         windows_->dispatch(); // apply window changes as they come
+        if (isSecret(keyEvent.inputContext())) {
+            typed_.clear();
+            return;
+        }
         const auto &pressed = keyEvent.key();
         if (!pressed.isModifier()) {
             // Not for Alt or Control alone: they come just before a key

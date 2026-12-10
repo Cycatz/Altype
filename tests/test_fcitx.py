@@ -292,3 +292,20 @@ def test_reload_config_refreshes_key_bindings(stack, tmp_path):
     assert stack.key("F4")
     ui = stack.wait_rows(lambda u: "HI" in texts(u))
     assert "HI" in texts(ui)
+
+
+@pytest.mark.parametrize("secret", [1 << 3, 1 << 36], ids=["password", "sensitive"])
+def test_password_fields_are_never_read(stack, secret):
+    """The trigger key goes to the app in a password field, and what was typed
+    there is not kept for a list opened later."""
+    stack.call("SetCapability", "t", (CAP_CLIENT_PANEL | secret,))
+    for name in ("s", "o", "a", "p"):
+        stack.key(name)
+    assert not stack.key("slash", ALT)
+    # The same field stops being secret, with no focus change in between.
+    stack.call("SetCapability", "t", (CAP_CLIENT_PANEL,))
+    for name in ("h", "i"):
+        stack.key(name)
+    assert stack.key("slash", ALT)
+    stack.wait_rows(lambda u: "HI" in texts(u))
+    assert "SOAP" not in str(stack.signals)
