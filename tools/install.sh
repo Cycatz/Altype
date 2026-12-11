@@ -103,6 +103,17 @@ if pgrep -x fcitx5 >/dev/null 2>&1; then
   else
     echo "Note: restart fcitx5 from your desktop session to load the module (fcitx5 -r)."
   fi
+  # A reload rereads the config, but fcitx5 loads a module only once. When
+  # the build replaced the module file, the running fcitx5 still maps the
+  # old one, which Linux shows as "(deleted)".
+  for pid in $(pgrep -x fcitx5); do
+    if grep -q 'altype\.so (deleted)' "/proc/$pid/maps" 2>/dev/null; then
+      echo
+      echo "Note: fcitx5 still runs the old Altype module. Restart fcitx5 to load the new one"
+      echo "      (Restart in the fcitx5 tray menu, or log out and in again)."
+      break
+    fi
+  done
 else
   echo
   echo "Note: fcitx5 is not running yet."
