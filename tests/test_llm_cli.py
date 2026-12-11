@@ -504,3 +504,67 @@ def test_preset_can_extend_the_built_in_it_shadows(tmp_path: Path):
     assert paper.startswith("You help") and paper.count("British") == 1
     with pytest.raises(presets.PresetError, match="no other 'solo' to extend"):
         presets.resolve_effective({}, {"preset": "solo"}, base_dir=tmp_path)
+
+
+def test_unknown_parent_or_extra_preset_name_is_an_error(tmp_path: Path):
+    (tmp_path / "presets.yaml").write_text("presets:\n  mine:\n    parents: [rewirte]\n")
+    with pytest.raises(presets.PresetError, match="'mine': unknown parent 'rewirte'"):
+        presets.resolve_effective({}, {"preset": "mine"}, base_dir=tmp_path)
+    with pytest.raises(presets.PresetError, match="unknown preset 'shortn'"):
+        presets.resolve_effective({}, {"preset": ["fix", "shortn"]})
+
+
+def test_json_fallback_text_is_cleaned():
+    rows = llm_cli.run_request(
+        {"text": "hi"}, "fix", "", "", {}, transport=lambda s, m, t: "Hi \u2014 there",
+    )
+    assert rows[0]["text"] == "Hi, there"
+
+
+def test_prompted_turn_with_text_keeps_apply_after(monkeypatch):
+    reqs = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+         "params": {"settings": {"model": "m", "preset": "ask", "input": "prompt"}}},
+        # input: prompt asks even with text at the cursor.
+        {"jsonrpc": "2.0", "id": 2, "method": "altype/open", "params": {"session": "3", "text": "Dear Bob,"}},
+        {"jsonrpc": "2.0", "id": 3, "method": "altype/submit", "params": {"session": "3", "text": "a greeting?"}},
+        {"jsonrpc": "2.0", "method": "shutdown"},
+    ]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\n".join(json.dumps(r) for r in reqs) + "\n"))
+    buf = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", buf)
+    assert llm_cli.main([], transport=lambda s, m, t: json.dumps({"reply": "Hope you are well."})) == 0
+    msgs = [json.loads(line) for line in buf.getvalue().splitlines() if line.strip()]
+    rows = [m["params"]["row"] for m in msgs if m.get("method") == "altype/row"]
+    assert rows[0]["apply"] == "after"
+
+
+def test_one_word_directive_is_not_a_missing_file():
+    _name, state = presets.resolve_effective({}, {"preset": "fix", "system": {"append": "/no_think"}})
+    assert state["system"].endswith("/no_think")
+
+
+def test_file_ref_preset_can_extend_the_registry_preset_of_its_name(tmp_path: Path):
+    (tmp_path / "mine.yaml").write_text("presets:\n  rewrite:\n    parents: [rewrite]\n    system: {append: Mine.}\n")
+    _name, state = presets.resolve_effective({}, {"preset": str(tmp_path / "mine.yaml")})
+    assert state["system"].startswith("You help") and state["system"].endswith("Mine.")
+
+
+def test_request_paths_fall_back_to_the_config_folder(tmp_path: Path, monkeypatch):
+    (tmp_path / "fix.md").write_text("Only fix spelling.\n")
+    monkeypatch.chdir(tmp_path.parent)  # a shell somewhere else
+    _name, state = presets.resolve_effective({}, {"preset": "fix", "system": "./fix.md"}, base_dir=tmp_path)
+    assert state["system"] == "Only fix spelling."
+
+
+def test_config_system_does_not_name_an_unknown_preset():
+    # A top-level `system:` is added to every preset's prompt, so it cannot
+    # stand in for a missing preset: the typo would run the rewrite prompt.
+    with pytest.raises(presets.PresetError, match="unknown preset 'summarize'"):
+        presets.resolve_effective({"system": "You summarize text."}, {"preset": "summarize"})
+
+
+def test_follow_up_reply_wraps_even_with_explain_on():
+    long = "word " * 60
+    lines = llm_cli.run_details("q", {"text": long}, None, {"follow_up": True, "explain": True})
+    assert lines and " ".join(lines) == long.strip()

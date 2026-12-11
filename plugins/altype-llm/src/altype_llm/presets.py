@@ -186,7 +186,17 @@ def _looks_like_text_file(value: str) -> bool:
     )
 
 
-def _resolve_prompt_atom(value: Any, base_dir: Path | None) -> str:
+def _clearly_a_path(text: str) -> bool:
+    """A one-word value that can only mean a file: it ends in .md or .txt, or
+    has a "/" after its first character (`./x`, `~/x`, `/a/b`). A single
+    leading "/" is not enough: `/no_think` is a model directive."""
+    s = text.strip()
+    return not any(c.isspace() for c in s) and (s.endswith((".md", ".txt")) or "/" in s[1:])
+
+
+def _resolve_prompt_atom(value: Any, base_dir: Path | list[Path] | None) -> str:
+    """`base_dir` may be a list of folders: a relative path uses the first
+    folder where it exists."""
     if value is None:
         return ""
     if isinstance(value, list):
@@ -194,21 +204,22 @@ def _resolve_prompt_atom(value: Any, base_dir: Path | None) -> str:
         return "\n\n".join(p for p in parts if p)
     text = str(value)
     if _looks_like_text_file(text):
-        p = Path(text.strip()).expanduser()
-        if not p.is_absolute() and base_dir is not None:
-            p = base_dir / p
-        if p.is_file():
-            return _read_prompt_file(p)
-        if p.is_dir() and (p / "SKILL.md").is_file():
-            return _read_prompt_file(p / "SKILL.md")
-        if not any(c.isspace() for c in text.strip()):
-            # A bare path that names no file: sending the path itself as the
-            # prompt would quietly give the model a useless instruction.
-            raise PresetError(f"prompt file not found: {p}")
+        raw = Path(text.strip()).expanduser()
+        dirs = base_dir if isinstance(base_dir, list) else [base_dir] if base_dir is not None else []
+        tries = [raw] if raw.is_absolute() or not dirs else [d / raw for d in dirs]
+        for p in tries:
+            if p.is_file():
+                return _read_prompt_file(p)
+            if p.is_dir() and (p / "SKILL.md").is_file():
+                return _read_prompt_file(p / "SKILL.md")
+        if _clearly_a_path(text):
+            # Sending the path itself as the prompt would quietly give the
+            # model a useless instruction.
+            raise PresetError(f"prompt file not found: {tries[0]}")
     return text.strip()
 
 
-def _resolve_prompt_value(value: Any, base_dir: Path | None) -> Any:
+def _resolve_prompt_value(value: Any, base_dir: Path | list[Path] | None) -> Any:
     if _is_combinator(value):
         out: dict[str, Any] = {}
         for ck, cv in value.items():
@@ -254,7 +265,7 @@ def apply_overlay(
     base: dict[str, Any],
     overlay: dict[str, Any],
     *,
-    source_dir: Path | None = None,
+    source_dir: Path | list[Path] | None = None,
 ) -> dict[str, Any]:
     """Overlay `overlay` onto `base` with gptel-style replace/append/prepend/merge."""
     out = copy.deepcopy(base)
@@ -418,6 +429,10 @@ class PresetRegistry:
             if child is not None and ref == child.name:
                 # `rewrite: {parents: [rewrite]}` extends the rewrite it shadows.
                 pdef = self._shadowed(child)
+                if pdef is None and not any(d is child for d in self._all.get(ref, [])):
+                    # The child came from a file reference, outside the
+                    # registry: its parent is the registry's preset.
+                    pdef = self.find(ref)
                 if pdef is None:
                     raise PresetError(f"preset {ref!r} names itself as a parent, but there is no other {ref!r} to extend")
             else:
@@ -425,6 +440,8 @@ class PresetRegistry:
             if pdef is None:
                 if _is_file_ref(ref):
                     raise PresetError(f"preset file not found: {ref}")
+                if child is not None:
+                    raise PresetError(f"preset {child.name!r}: unknown parent {ref!r}")
                 return
             if _is_file_ref(ref):
                 key = str(Path(ref).expanduser().resolve())
@@ -527,12 +544,18 @@ def resolve_effective(
     names = resolve_preset_names(req_settings, cli_preset)
     primary_name = names[-1]
 
+    unknown = [n for n in names if registry.find(n) is None and not _is_file_ref(n)]
+    if unknown and len(unknown) < len(names):
+        # `preset: [fix, typo]`: the known names would hide the typo.
+        raise PresetError(f"unknown preset {unknown[0]!r}")
     chain = registry.collect_chain(names)
     known = bool(chain)
     if not known:
         # An unknown name is fine with your own prompt (`settings.system`,
         # `--prompt`, `--prompt-file`): it names that prompt. Without one, it
         # is a typo, and running the rewrite prompt under it would hide that.
+        # A `system:` at the top of config.yaml does not count: every preset
+        # adds its own prompt in front of that one.
         if not (req_settings.get("system") or cli_prompt or cli_prompt_file):
             known_names = ", ".join(i.name for i in registry.list_presets())
             raise PresetError(f"unknown preset {primary_name!r} (known: {known_names})")
@@ -574,9 +597,11 @@ def resolve_effective(
 
     # Layer 4: request settings from Altype config.yaml / rules. A null value
     # means "not set" (keep the inherited one). Altype starts this command in
-    # the folder of the plugin's settings file, so relative paths resolve there.
+    # the folder of the plugin's settings file, so relative paths resolve
+    # there first, then (for runs from a shell) from the config folder.
     given = {k: v for k, v in req_settings.items() if v is not None}
-    state = apply_overlay(state, given, source_dir=Path.cwd())
+    req_dirs = [Path.cwd()] + ([base_dir] if base_dir is not None and base_dir != Path.cwd() else [])
+    state = apply_overlay(state, given, source_dir=req_dirs)
 
     # Layer 5: CLI overrides.
     if cli_prompt:

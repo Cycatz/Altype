@@ -418,7 +418,7 @@ def _run_request(
                         out.append(with_apply(row))
             if out:
                 return out
-        return [with_apply({"text": raw, "tag": tag or primary_name or "llm"})] if raw else []
+        return [with_apply({"text": _clean_text(raw, avoid_em_dash), "tag": tag or primary_name or "llm"})] if raw else []
 
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     raw = call(state, messages, max_tokens).strip()
@@ -432,11 +432,15 @@ def run_details(
     state: dict[str, Any],
     transport: transports.Transport | None = None,
 ) -> list[str]:
-    if not state.get("explain", False):
-        if state.get("follow_up", False) and isinstance(row_doc, dict) and row_doc.get("text"):
+    if state.get("follow_up", False):
+        # A follow-up reply is an answer, not a suggestion to explain: Right
+        # shows the whole reply when the row cut it short.
+        if isinstance(row_doc, dict) and row_doc.get("text"):
             full = str(row_doc["text"])
             if len(full) > REPLY_SHOWN:
                 return textwrap.wrap(full, REPLY_SHOWN)[:12]
+        return []
+    if not state.get("explain", False):
         return []
     about = str(state.get("about_you") or DEFAULT_ABOUT)
     custom_explain = str(state.get("explain_prompt") or "").strip()
@@ -549,7 +553,11 @@ def serve_jsonrpc(args: argparse.Namespace, base_ai: dict[str, Any], transport: 
             sessions.pop(next(iter(sessions)))
 
     def _run_turn(sid: str, ctx: dict[str, Any], text: str, req_doc: dict[str, Any]) -> list[dict[str, Any]]:
-        apply_override = "insert" if ctx.get("prompted") else ""
+        # A prompted turn with an empty field types the answer at the cursor.
+        # With text there (`input: prompt`), keep the preset's apply mode, so
+        # `apply: after` still puts a space between your text and the answer.
+        has_text = bool(str(ctx["req"].get("text") or "").strip())
+        apply_override = "insert" if ctx.get("prompted") and not has_text else ""
         rows = run_request(
             {**req_doc, "text": text, "settings": ctx["settings"]},
             args.preset,

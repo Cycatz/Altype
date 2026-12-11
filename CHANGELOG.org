@@ -41,6 +41,8 @@ These used to fail with no error, and now show one:
 - An unknown preset name, such as =preset: shortn=. Before, =altype-llm= ran
   the rewrite prompt under that name. An unknown name still works when you give
   your own =system:= prompt.
+- An unknown name in a preset's =parents:=, such as =parents: [rewirte]=.
+  Before, =altype-llm= skipped it.
 - A prompt path that names no file, such as =system: ./prompts/fix.md=. Before,
   the model got the path itself as its prompt. A relative path in Altype's
   =settings:= resolves from the folder of the plugin's settings file.

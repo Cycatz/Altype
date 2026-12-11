@@ -51,7 +51,8 @@ Define your own presets in =~/.config/altype/plugins/altype-llm/presets.yaml=
   path, a folder containing =SKILL.md= (YAML frontmatter stripped), or a list
   of both. A relative path in a preset file resolves from that file's folder.
   In Altype's =settings:=, it resolves from the folder of the plugin's settings
-  file. A path that names no file is an error.
+  file, then from the altype-llm config folder. A path that names no file is an
+  error (a one-word value like =/no_think= stays plain text).
 - An unknown preset name is an error, unless you give your own =system:=
   prompt. Then the name is just the title.
 
