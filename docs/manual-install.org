@@ -1,0 +1,66 @@
+#+title: Installing the dependencies yourself
+
+=make install= finds the build dependencies you are missing and offers to
+install them (see [[file:../README.org::#quick-start][Quick start]]). Use this page if you want to install them
+yourself, or if your distro is not Debian, Ubuntu, Fedora, or Arch.
+
+* What Altype needs
+
+- fcitx5, with its dev files (=Fcitx5Core= and =Fcitx5Module=)
+- =json-c= and =wayland-client=, with their dev files
+- =cmake=, =pkg-config=, a C++ compiler, and =git=
+- Python 3 and [[https://docs.astral.sh/uv/][uv]]
+- Rust 1.85 or newer (=cargo=). Rust builds [[https://github.com/Cycatz/wininfo][libwininfo]], the library that tells
+  Altype which app you are typing in. You need it only until =make install=
+  has built =libwininfo= into =~/.local=.
+
+* The commands for each distro
+
+These are the commands =make install= offers to run.
+
+#+begin_src sh
+# Debian / Ubuntu (they do not package uv, and Ubuntu's Rust is too old)
+sudo apt-get update
+sudo apt-get install fcitx5 libfcitx5core-dev fcitx5-modules-dev libjson-c-dev libwayland-dev cmake pkg-config git python3 build-essential curl ca-certificates
+curl -LsSf https://astral.sh/uv/install.sh | sh
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+
+# Fedora
+sudo dnf install fcitx5 fcitx5-devel json-c-devel wayland-devel cmake pkgconf git python3 gcc-c++ uv cargo
+
+# Arch
+sudo pacman -S --needed fcitx5 json-c wayland cmake pkgconf git python base-devel uv rust
+#+end_src
+
+The =uv= and =rustup= installers put their tools in =~/.local/bin= and
+=~/.cargo/bin=. =make install= finds them there, even before you log in again.
+
+Then run =make install=. It checks again and goes on when nothing is missing.
+
+* How make install asks
+
+- In a terminal, it shows the commands and asks =Run them now? [y/N]=.
+- With =make install YES=1=, it runs them without asking.
+- Without a terminal (a coding agent, CI), it shows the commands and stops.
+  Run them, then run =make install= again.
+
+* What make install does
+
+After the dependencies, =make install=:
+
+- builds =libwininfo= into =~/.local= if it is not there yet;
+- installs the =altype= command with =uv tool=. Plugin packages you added to
+  its tool environment (with =--with= or =--with-editable=) stay;
+- installs and starts the =altype= systemd user service (=altype serve=). On
+  its first start, it writes a starter =~/.config/altype/config.yaml= with
+  =Alt+/= mapped to the plugin menu;
+- builds the fcitx5 module and reloads fcitx5, so you do not need to restart
+  it;
+- installs the Altype fcitx5 themes, a light one and a dark one. It selects
+  them only if you never picked an fcitx5 theme, so your own theme stays. Run
+  =make theme= to switch to them later.
+
+=make uninstall= removes the command, the service, the fcitx5 module, and the
+themes. It also removes =libwininfo=, but only if =make install= built it; a
+copy you installed some other way stays. Your config in =~/.config/altype/=
+stays too.

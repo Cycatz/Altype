@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""Search NetSpeak (netspeak.org) phrase frequencies, from the shell or Altype.
+
+Talks to NetSpeak's gRPC-web API (the one netspeak.org uses) with only the
+Python standard library. The message fields follow NetSpeakService.proto in
+github.com/netspeak/netspeak4-application-ngrams (MIT).
+Query syntax (same as the website):
+  ?        one word              sandy ?
+  *        zero or more words    waiting * response
+  ...      same as *
+  [a b]    one of these words    [in on at] the beach
+  {a b}    these words, any order {quick brown}
+  #word    the word or a synonym  #good idea
+Examples:
+  netspeak 'sandy ?'
+  netspeak -n 20 'how to ? this'
+  netspeak --corpora
+  netspeak --altype        (as an Altype plugin: JSON on stdin, rows on stdout)
+"""
+import argparse
+import json
+import re
+import struct
+import sys
+import urllib.request
+
+HOST = "https://ngram.api.netspeak.org"
+SERVICE = "/netspeak.service.NetspeakService/"
+
+
+def varint(n):
+    out = bytearray()
+    while True:
+        b = n & 0x7F
+        n >>= 7
+        if n:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            return bytes(out)
+
+
+def field_str(num, text):
+    data = text.encode()
+    return varint((num << 3) | 2) + varint(len(data)) + data
+
+
+def field_int(num, value):
+    return varint(num << 3) + varint(value)
+
+
+def parse(buf):
+    """Decode one protobuf message into {field: [values]}."""
+    fields, i = {}, 0
+    while i < len(buf):
+        key, i = read_varint(buf, i)
+        num, wire = key >> 3, key & 7
+        if wire == 0:
+            val, i = read_varint(buf, i)
+        elif wire == 2:
+            size, i = read_varint(buf, i)
+            val, i = buf[i:i + size], i + size
+        else:
+            raise ValueError(f"unexpected wire type {wire}")
+        fields.setdefault(num, []).append(val)
+    return fields
+
+
+def read_varint(buf, i):
+    shift = result = 0
+    while True:
+        b = buf[i]
+        i += 1
+        result |= (b & 0x7F) << shift
+        if not b & 0x80:
+            return result, i
+        shift += 7
+
+
+def call(method, payload):
+    body = b"\x00" + struct.pack(">I", len(payload)) + payload
+    req = urllib.request.Request(
+        HOST + SERVICE + method,
+        data=body,
+        headers={"content-type": "application/grpc-web+proto", "x-grpc-web": "1"},
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        data = resp.read()
+    # Frames: 1 byte flag + 4 byte length + data. Flag 0x80 marks trailers.
+    message, trailers, i = b"", "", 0
+    while i + 5 <= len(data):
+        flag, size = data[i], struct.unpack(">I", data[i + 1:i + 5])[0]
+        chunk = data[i + 5:i + 5 + size]
+        i += 5 + size
+        if flag & 0x80:
+            trailers = chunk.decode(errors="replace")
+        else:
+            message = chunk
+    if "grpc-status: 0" not in trailers and trailers:
+        sys.exit(f"netspeak: server error: {trailers.strip()}")
+    return parse(message)
+
+
+def search(query, corpus, limit):
+    payload = field_str(1, query) + field_str(2, corpus) + field_int(3, limit)
+    resp = call("Search", payload)
+    if 2 in resp:
+        err = parse(resp[2][0])
+        msg = err.get(2, [b""])[0].decode()
+        sys.exit(f"netspeak: {msg or 'query error'}")
+    result = parse(resp.get(1, [b""])[0])
+    phrases = []
+    for raw in result.get(1, []):
+        p = parse(raw)
+        words = [parse(w).get(2, [b""])[0].decode() for w in p.get(3, [])]
+        phrases.append((" ".join(words), p.get(2, [0])[0]))
+    unknown = [w.decode() for w in result.get(2, [])]
+    return phrases, unknown
+
+
+def corpora():
+    resp = call("GetCorpora", b"")
+    for raw in resp.get(1, []):
+        c = parse(raw)
+        get = lambda n: c.get(n, [b""])[0].decode()
+        print(f"{get(1)}\t{get(3)}\t{get(2)}")
+
+
+TOKEN = re.compile(r"\[[^\]]*\]|\{[^}]*\}|\S+")
+TRAIL = re.compile(r"[.,;:!)\"']+$")
+
+
+def is_wild(tok):
+    return tok in ("?", "*", "...", "+") or tok[:1] in "[{#"
+
+
+def altype():
+    """Altype plugin (protocol: jsonl, scope: line): read one JSON request,
+    stream rows. See README.org in this folder.
+
+    With a wildcard (? * ... [a b] {a b} #w) it fills the wildcard and keeps
+    the words around it. Without one it suggests the next word.
+    """
+    req = json.load(sys.stdin)
+    text = req.get("text", "")
+    limit = int(req.get("settings", {}).get("limit", 10))
+
+    def emit(row):
+        print(json.dumps(row, ensure_ascii=False), flush=True)
+
+    spans = [(m.start(), m.end()) for m in TOKEN.finditer(text)]
+    toks = [text[a:b] for a, b in spans]
+    if not toks:
+        emit({"info": "Type a phrase, for example: sandy ?"})
+        return
+    wild = [i for i, t in enumerate(toks) if is_wild(t)]
+    corpus = req.get("settings", {}).get("corpus", "web-en")
+    if wild:
+        first, last_w = wild[0], wild[-1]
+        # Widest context first, then fewer words, so rare context still works.
+        windows = []
+        for left in (2, 1, 0):
+            for right in (2, 1, 0):
+                w = (max(0, first - left), min(len(toks), last_w + 1 + right))
+                if w not in windows:
+                    windows.append(w)
+        add_next = False
+    else:
+        if TRAIL.search(toks[-1]):  # "end." -> do not guess past a sentence end
+            emit({"info": "Add ? or * where you want NetSpeak to fill in."})
+            return
+        windows = [(max(0, len(toks) - n), len(toks)) for n in (3, 2, 1)]
+        add_next = True
+
+    unknown_seen = set()
+    for lo, hi in windows:
+        # Keep trailing punctuation of the last word out of the query.
+        last = toks[hi - 1]
+        trail = None if is_wild(last) else TRAIL.search(last)
+        tail_punct = trail.group(0) if trail else ""
+        window = toks[lo:hi]
+        if tail_punct:
+            window[-1] = last[: -len(tail_punct)]
+        query = " ".join([t for t in window if t] + (["?"] if add_next else []))
+        cut = (spans[lo][0], spans[hi - 1][1] - len(tail_punct))
+
+        phrases, unknown = search(query, corpus, limit)
+        unknown_seen.update(unknown)
+        if phrases:
+            break
+    else:
+        if unknown_seen:
+            emit({"info": f"Unknown to NetSpeak: {', '.join(sorted(unknown_seen))}"})
+        emit({"info": "No results. Try fewer words around the ? or *."})
+        return
+
+    # Replace only the words in the query; the rest of the line stays.
+    total = sum(f for _, f in phrases)
+    for phrase, freq in phrases:
+        emit({
+            "text": phrase,
+            "replace": list(cut),
+            "note": f"{freq:,}  ({100 * freq / total:.0f}%)",
+        })
+
+
+def main():
+    if sys.argv[1:] == ["--altype"]:
+        try:
+            altype()
+        except OSError as e:  # network errors: show one clear line in Altype
+            sys.exit(f"NetSpeak unreachable: {e}")
+        return
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument("query", nargs="*", help="phrase query, e.g. 'sandy ?'")
+    ap.add_argument("-n", type=int, default=15, help="how many phrases (default 15)")
+    ap.add_argument("-c", "--corpus", default="web-en", help="corpus key (default web-en)")
+    ap.add_argument("--corpora", action="store_true", help="list corpora and exit")
+    args = ap.parse_args()
+
+    if args.corpora:
+        corpora()
+        return
+    if not args.query:
+        ap.error("give a query, e.g. netspeak 'sandy ?'")
+
+    phrases, unknown = search(" ".join(args.query), args.corpus, args.n)
+    if unknown:
+        print(f"unknown words: {', '.join(unknown)}", file=sys.stderr)
+    if not phrases:
+        print("no results", file=sys.stderr)
+        sys.exit(1)
+    total = sum(f for _, f in phrases)
+    width = max(len(p) for p, _ in phrases)
+    for phrase, freq in phrases:
+        print(f"{phrase:<{width}}  {freq:>12,}  {100 * freq / total:5.1f}%")
+
+
+if __name__ == "__main__":
+    main()

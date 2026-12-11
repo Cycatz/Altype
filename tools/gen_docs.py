@@ -63,7 +63,7 @@ def gen_config_sections() -> str:
         f"=max_chars= (int, default ={config.DEFAULT_MAX_CHARS}=)."
     )
     meta: dict[str, str] = {
-        "triggers": "Maps plugin names to hotkey lists (for example =rewrite: [Alt+slash]=).",
+        "triggers": "Maps plugin names to hotkey lists (for example =menu: [Alt+slash]=).",
         "keys": f"Navigation keys inside the list ({key_names}).",
         "ui": ui_desc,
         "privacy": "Global privacy defaults: =mask_secrets= (bool, default =true=), =never_send= (rule map).",
@@ -99,7 +99,7 @@ def gen_rule_outcomes() -> str:
         "split_lowercase": ("bool", "Override sentence splitting after lowercase words."),
         "abbreviations": ("list of str", "Override abbreviations that do not end a sentence."),
         "record": ("bool", "Override history recording in this window."),
-        "plugins": ("map", "Per-plugin setting overrides merged on top of each plugin's config."),
+        "plugins": ("map", "Per-plugin overrides, deep-merged into each plugin's settings (for command plugins, only =settings:=)."),
     }
     _check_keys("config.RULE_OUTCOMES", config.RULE_OUTCOMES, meta)
     rows = [(f"={name}=", meta[name][0], meta[name][1]) for name in config.RULE_OUTCOMES]

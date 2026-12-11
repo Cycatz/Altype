@@ -1,0 +1,46 @@
+#+title: Input method engine setup
+
+* fcitx5 (supported today)
+
+Altype plugs into *fcitx5* (works with your plain keyboard layout; no specific
+input method needed):
+
+- *KDE Plasma (Wayland):* System Settings -> Keyboard -> Virtual Keyboard ->
+  select *Fcitx 5*, then log out and back in. Do not set =GTK_IM_MODULE= or
+  =QT_IM_MODULE= globally.
+- *Sway, Hyprland, other Wayland compositors:* start =fcitx5 -d= with your
+  session; set =XMODIFIERS=@im=fcitx= for XWayland apps.
+- *X11:* start =fcitx5 -d= and export =GTK_IM_MODULE=fcitx=,
+  =QT_IM_MODULE=fcitx=, and =XMODIFIERS=@im=fcitx=.
+- *GNOME (Wayland):* requires extra fcitx5 setup (such as Kimpanel).
+
+For build requirements, see [[file:manual-install.org][manual-install.org]].
+Run =fcitx5-diagnose= if keys do not trigger.
+
+*Theme:* Altype comes with a light and a dark fcitx5 theme (the look in the
+demo). If you already use another fcitx5 theme, =make install= keeps it. To
+switch to Altype's themes, run:
+
+#+begin_src sh
+make theme
+#+end_src
+
+It follows your desktop's dark mode, and backs up your old settings to
+=~/.config/fcitx5/conf/classicui.conf.altype-backup=. To go back, copy that
+file over =classicui.conf= and run =fcitx5 -r=.
+
+* IBus (experimental)
+
+IBus support is experimental for desktops that default to IBus (such as GNOME
+Wayland), using an =ibus-rime= Lua plugin that works alongside Rime without
+replacing your input method:
+
+#+begin_src sh
+make install-ibus
+#+end_src
+
+If =ibus-rime= is not installed yet, the installer prints the package command
+for your distro and stops. If =ibus-rime= is already installed, it reads your
+existing Rime YAML config (=rime.lua= and =<schema>.custom.yaml=), shows the
+exact lines it wants to append, and asks before writing (run
+=uv run python tools/install_ibus_rime.py --dry-run= to preview only).

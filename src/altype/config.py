@@ -16,10 +16,10 @@ from .rules import did_you_mean
 
 # No key is built in: these are only the defaults, which config.yaml
 # overrides. Key names use the X keysym style fcitx and IBus both parse.
-# Two keys only: every key altype takes is taken from the app first. The menu
-# reaches every other list. Nothing here needs your own files, and nothing is
-# sent anywhere but the AI you set up under ai:.
-DEFAULT_OPEN: dict[str, list[str]] = {"rewrite": ["Alt+slash"], "menu": ["Alt+comma"]}
+# One key by default: every key altype takes is taken from the app first. The
+# menu reaches every plugin, and you can add direct keys for favorites. Nothing
+# here needs your own files, and nothing is sent anywhere until you trigger it.
+DEFAULT_OPEN: dict[str, list[str]] = {"menu": ["Alt+slash"]}
 DEFAULT_PLUGINS: dict[str, Any] = {
     "rewrite": {"command": "altype-llm", "protocol": "jsonrpc", "settings": {"action": "rewrite"}},
     "translate": {"use": "rewrite", "settings": {"action": "translate"}},
@@ -57,8 +57,8 @@ STARTER = """\
 # README has every setting.
 
 triggers:                     # which key triggers which plugin
-  rewrite: [Alt+slash]
-  menu: [Alt+comma]           # every other plugin, for the same text
+  menu: [Alt+slash]           # open all plugins for the text at your cursor
+  # rewrite: [Alt+period]     # optional direct shortcut
 
 # history:                    # careful: keeps your text, window titles, and picks on disk
 #   keep: 14d
@@ -93,6 +93,23 @@ def write_starter(path: Path) -> bool:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(STARTER, encoding="utf-8")
     return True
+
+
+def deep_merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+    """`over` on top of `base`; nested mappings merge, key by key, at any depth."""
+    out = dict(base)
+    for k, v in over.items():
+        out[k] = deep_merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def merge_plugin(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+    """A plugin entry's keys on top of another's (use:, rules:): each key
+    replaces the old one, but settings: deep-merges."""
+    out = {**base, **over}
+    if isinstance(base.get("settings"), dict) and isinstance(over.get("settings"), dict):
+        out["settings"] = deep_merge(base["settings"], over["settings"])
+    return out
 
 
 def config_path() -> Path:
@@ -157,7 +174,7 @@ class Config:
         for _, rule in self.matching_rules(place):
             plugs = rule.get("plugins")
             if isinstance(plugs, dict) and isinstance(plugs.get(plugin_name), dict):
-                out.update(plugs[plugin_name])
+                out = merge_plugin(out, plugs[plugin_name])
         return out
 
     def never_send(self, place: Any) -> str | None:
@@ -303,7 +320,7 @@ def load(path: Path | None = None) -> Config:
     has_triggers = "triggers" in data
     raw = data.get("triggers", DEFAULT_OPEN) if has_triggers else DEFAULT_OPEN
     if not isinstance(raw, dict):
-        problems.append(f"{where}: triggers: must give each plugin its keys, like rewrite: [Alt+slash]")
+        problems.append(f"{where}: triggers: must give each plugin its keys, like menu: [Alt+slash]")
         raw = DEFAULT_OPEN
     for name, value in raw.items():
         keys_list = _key_list(value)
@@ -464,8 +481,7 @@ def load(path: Path | None = None) -> Config:
             if _is_file_ref(ref, path.parent):
                 base_settings, file = _load_yaml_dict(ref, path.parent)
                 base_name = base_settings.get("use") if isinstance(base_settings.get("use"), str) else None
-                merged = {k: v for k, v in base_settings.items() if k != "use"}
-                merged.update(overrides)
+                merged = merge_plugin({k: v for k, v in base_settings.items() if k != "use"}, overrides)
                 entries.append(PluginEntry(name, merged, file, base=base_name))
             else:
                 entries.append(PluginEntry(name, overrides, None, base=ref))
@@ -498,17 +514,8 @@ def load(path: Path | None = None) -> Config:
         if chain:
             merged: dict[str, Any] = {}
             for parent in reversed(chain):
-                for k, v in parent.settings.items():
-                    if k == "settings" and isinstance(v, dict) and isinstance(merged.get("settings"), dict):
-                        merged["settings"] = {**merged["settings"], **v}
-                    else:
-                        merged[k] = v
-            for k, v in entry.settings.items():
-                if k == "settings" and isinstance(v, dict) and isinstance(merged.get("settings"), dict):
-                    merged["settings"] = {**merged["settings"], **v}
-                else:
-                    merged[k] = v
-            entry.settings = merged
+                merged = merge_plugin(merged, parent.settings)
+            entry.settings = merge_plugin(merged, entry.settings)
             entry.base = chain[-1].base or chain[-1].name
             if entry.path is None:
                 entry.path = next((p.path for p in chain if p.path is not None), None)

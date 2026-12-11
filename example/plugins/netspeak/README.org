@@ -1,0 +1,71 @@
+#+title: NetSpeak plugin
+
+Find the common way to say a phrase while you type. Type a =?= where a word
+is missing, then pick from the phrases people write most often, ranked by how
+often [[https://netspeak.org][NetSpeak]] saw them on the web.
+
+| You type                          | You pick                      | Your text becomes              |
+|-----------------------------------+-------------------------------+--------------------------------|
+| =I love the sandy ?=              | the sandy beach               | =I love the sandy beach=       |
+| =We are still waiting * response.= | still waiting for a response | =We are still waiting for a response.= |
+| =Let us meet [in on at] the beach= | meet at the beach            | =Let us meet at the beach=     |
+| =thanks for your=                 | thanks for your help          | =thanks for your help=         |
+
+Query syntax: =?= one word, =*= or =...= any number of words, =[a b]= one of
+these words, ={a b}= these words in any order, =#word= the word or a synonym.
+With no wildcard, it suggests the next word.
+
+*Privacy:* this plugin sends the line you are typing to netspeak.org, a
+service the Webis research group runs. Do not use it where you type private
+text, or block it there with a =never_send= rule.
+
+* Set it up
+
+1. Copy =netspeak= to a folder in your =PATH= (it needs only Python 3):
+   #+begin_src sh
+   install -m 755 example/plugins/netspeak/netspeak ~/.local/bin/
+   #+end_src
+2. Add it to =~/.config/altype/config.yaml=:
+   #+begin_src yaml
+   triggers:
+     netspeak: [Alt+n]
+
+   plugins:
+     netspeak:
+       title: NetSpeak phrases
+       command: netspeak
+       args: [--altype]
+       scope: line          # ? and ... are wildcards here, not sentence ends
+       status: "Searching NetSpeak..."
+       timeout: 20
+       settings:
+         limit: 10          # how many phrases
+         corpus: web-en     # or web-de (netspeak --corpora lists them)
+   #+end_src
+3. Run =altype reload= (for the new key), then check it:
+   #+begin_src sh
+   altype check
+   altype try "I love the sandy ?" -p netspeak --pick 1
+   #+end_src
+   You should see =text after: 'I love the sandy beach'=.
+
+It also works in the shell: =netspeak 'sandy ?'=.
+
+* How it works, as a plugin example
+
+=netspeak --altype= is a =protocol: jsonl= plugin in one file:
+
+- It reads one JSON request from stdin and uses only =text= and =settings=.
+- It finds the wildcard and sends it with up to two words on each side. If
+  NetSpeak finds nothing, it tries again with fewer words.
+- Each phrase is a row with =replace: [start, end]=, the characters of =text=
+  that the query covered, so a pick changes only those words. =note= shows
+  the count.
+- It shows problems as info rows (=Unknown to NetSpeak: xqzzv=), and a
+  network error as one line on stderr with a non-zero exit, which Altype
+  shows in the list.
+
+NetSpeak's API uses gRPC-web. The script encodes the few protobuf fields it
+needs by hand, following =NetspeakService.proto= in
+[[https://github.com/netspeak/netspeak4-application-ngrams][netspeak4-application-ngrams]]
+(MIT), so it needs no packages.

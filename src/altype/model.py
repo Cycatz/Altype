@@ -70,6 +70,24 @@ class Target:
     def edit(self, new: str) -> Edit:
         return Edit(self.mode, self.delete, self.prefix + new + self.suffix)
 
+    def sub(self, start: int, end: int) -> Target | None:
+        """Characters [start, end) of this target's text as a target of its
+        own: a pick replaces only them and types the rest back. None if the
+        range is outside the text."""
+        if not 0 <= start <= end <= len(self.text):
+            return None
+        text, head, tail = self.text[start:end], self.text[:start], self.text[end:] + self.suffix
+        if self.mode == "selection":
+            return Target(text, "selection", 0, self.prefix + head, tail)
+        if self.mode == "composing":
+            # Committed text (the first `delete` characters) is deleted
+            # only from `start` on; composing text before `start` is typed back.
+            keep = min(start, self.delete)
+            return Target(text, "composing", self.delete - keep, self.prefix + self.text[keep:start], tail)
+        if self.delete == 0:  # a pick inserts at the cursor (primary selection)
+            return Target(text, "before", 0)
+        return Target(text, "before", self.delete - start, "", tail)
+
 
 class Subject:
     """The text the list is about, as targets a candidate can replace.
@@ -100,6 +118,7 @@ class Subject:
         self._trailing = full[len(full.rstrip()):]
         self._spans: list[tuple[int, int]] = []
         self.sentence = self._last_sentence()
+        self.line = self._last_line()
         self.words = self._words()
 
     @property
@@ -178,6 +197,18 @@ class Subject:
             start += 1
         while end > start and text[end - 1].isspace():
             end -= 1
+        return self._target(start, end)
+
+    def _last_line(self) -> Target | None:
+        """The last line before the cursor, whole: for plugins with their own
+        syntax, where ? or ... is not a sentence end ("sandy ? beach")."""
+        text = self._full.rstrip()
+        start = text.rfind("\n") + 1
+        end = len(text)
+        while start < end and text[start].isspace():
+            start += 1
+        if start == end:
+            return None
         return self._target(start, end)
 
     def _lowercase_start(self, text: str, start: int, end: int) -> int:

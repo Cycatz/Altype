@@ -245,7 +245,7 @@ def main(argv: list[str] | None = None) -> int:
     print("\nDone. Next steps:")
     print("  1. Restart IBus: ibus restart")
     print("  2. Create ~/.config/altype/llm.yaml (see example/llm.yaml) and run: altype check")
-    print("  3. Press Alt+/ (rewrite) or Alt+, (menu) while using ibus-rime.")
+    print("  3. Press Alt+/ while using ibus-rime to open the plugin menu.")
     return 0
 
 

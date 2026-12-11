@@ -112,7 +112,7 @@ def test_only_the_lead_adds_rows_and_helpers_tag_them(make_altype):
     assert texts(view) == ["HI THERE"]  # no plugin judges: no "Keep yours"
     hi = row(view, "HI THERE")
     assert hi["comment"] == "\U0001F4AC yours" and hi["lines"] == ["shouting"] and hi["label"] == "1"
-    assert view["keys"] == "↑↓  → more  Enter/1 pick  Esc close"  # no keep row, no keep key
+    assert view["keys"] == "↑↓ move  → more  Enter/1 pick  Esc close"  # no keep row, no keep key
 
 
 def test_slow_work_arrives_as_new_revisions(make_altype):
@@ -229,7 +229,7 @@ def test_menu_with_no_text_and_no_no_text_plugins_says_so(make_altype):
 def test_menu_filters_live_by_name_and_title(make_altype):
     altype = make_altype(config("menu", "upper", "slow", "prompted"), plugins=ALL)
     view = altype.open({"before": "hey"}, "menu")
-    assert view["input"] == {"prompt": "Menu: ", "live": True}
+    assert view["input"] == {"prompt": "Altype Menu: ", "live": True}
     assert texts(view) == ["Shout", "slow", "Prompted"]
 
     # Matches title ("Shout") and name ("upper"), case-insensitively.
@@ -243,6 +243,13 @@ def test_menu_filters_live_by_name_and_title(make_altype):
     assert texts(view) == ["No match for 'zzz'"]
     view = altype.change(view["session"], "")
     assert texts(view) == ["Shout", "slow", "Prompted"]
+
+
+def test_menu_custom_prompt(make_altype):
+    cfg = {"triggers": {"menu": ["F1"]}, "plugins": {"menu": {"prompt": "Actions: "}, "upper": {}}}
+    altype = make_altype(cfg, plugins=ALL)
+    view = altype.open({"before": "hey"}, "menu")
+    assert view["input"] == {"prompt": "Actions: ", "live": True}
 
 
 def test_ui_max_chars_wraps_long_rows_and_validates(make_altype):
@@ -277,10 +284,10 @@ def test_config_changes_are_picked_up(make_altype, tmp_path):
     altype = make_altype(config("slow"), plugins=ALL)
     assert altype.check() == []
     (tmp_path / "config.yaml").write_text("triggers: {slow: F1}\nplugins:\n  slow: {}\n  nope: {}\nkeys:\n  keep: [k]\n")
-    assert altype.check() == ["config.yaml: no plugin named 'nope' is installed"]
+    assert altype.check() == ["config.yaml: nope: no plugin named 'nope' is installed"]
     view = altype.open({"before": "hi"}, "slow")
     assert row(view, "Keep yours")["label"] == "k"
-    assert view["look"]["header"] == [[["⚠️ config.yaml: ", "bold"], ["no plugin named 'nope' is installed", ""]]]
+    assert view["look"]["header"] == [[["⚠️ config.yaml: ", "bold"], ["nope: no plugin named 'nope' is installed", ""]]]
 
 
 class Asker(Plugin):

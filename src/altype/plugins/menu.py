@@ -12,9 +12,13 @@ out, and so are plugins whose when: does not match here.
 
 from __future__ import annotations
 
+from altype import rules
 from altype.model import Action, Item, Status
 from altype.plugin import Plugin
 from altype.session import PluginSession
+
+DEFAULT_PROMPT = "Altype Menu: "
+SETTINGS = ("prompt",)
 
 
 class Menu(Plugin):
@@ -22,13 +26,25 @@ class Menu(Plugin):
     title = "Menu"
     needs_text = False
 
+    def check(self) -> list[str]:
+        problems = [
+            f"unknown setting {k!r}{rules.did_you_mean(k, SETTINGS)}"
+            for k in self.settings
+            if k not in SETTINGS
+        ]
+        prompt = self.settings.get("prompt")
+        if prompt is not None and not isinstance(prompt, str):
+            problems.append("prompt: must be text, like 'Altype Menu: '")
+        return problems
+
     def open(self, s: PluginSession) -> None:
         openers = s.openers()
         if not openers:
             s.add(Status("No text here: type a sentence, or select some first"))
             return
         s.data["openers"] = openers
-        s.set_input("Menu: ", live=True)
+        prompt = self.settings.get("prompt")
+        s.set_input(prompt if isinstance(prompt, str) else DEFAULT_PROMPT, live=True)
         self._show(s, "")
 
     def change(self, s: PluginSession, text: str) -> None:

@@ -96,3 +96,41 @@ def test_primary_selection_is_the_subject_and_picks_insert():
     assert s.context(300) == ""
     # A selection in the field you type in comes first.
     assert Subject(Request(selection="mine", primary="other")).text == "mine"
+
+
+def test_line_keeps_question_marks_and_dots_inside():
+    req = Request(before="First line.\nwe waited ? the beach ... ok ")
+    s = Subject(req)
+    assert s.sentence.text != "we waited ? the beach ... ok"  # the sentence rule splits it
+    assert s.line.text == "we waited ? the beach ... ok"
+    assert apply(req, s.line.edit("we waited on the beach")) == "First line.\nwe waited on the beach "
+
+
+def test_sub_target_replaces_only_part_and_types_the_rest_back():
+    req = Request(before="Hi. we waited ? the beach. ")
+    line = Subject(req).line
+    assert line.text == "Hi. we waited ? the beach."
+    part = line.sub(14, 15)
+    assert part.text == "?"
+    assert apply(req, part.edit("on")) == "Hi. we waited on the beach. "
+    assert line.sub(3, 99) is None
+
+
+def test_sub_target_in_a_selection_keeps_the_rest_of_it():
+    s = Subject(Request(before="x", selection="sandy ? here"))
+    part = s.selection.sub(6, 7)
+    edit = part.edit("beach")
+    assert edit.mode == "selection"
+    assert edit.text == "sandy beach here"
+
+
+def test_sub_target_in_composing_text():
+    req = Request(before="Done. 我今天", composing="失眠了")
+    line = Subject(req).line
+    assert line.text == "Done. 我今天失眠了"
+    # Starts in committed text: deletes from there, retypes the rest.
+    assert apply(req, line.sub(6, 9).edit("今晚")) == "Done. 今晚失眠了"
+    # Starts in the composing text: deletes nothing committed.
+    edit = line.sub(9, 11).edit("睡不著")
+    assert edit.delete == 0
+    assert apply(req, edit) == "Done. 我今天睡不著了"

@@ -5,3 +5,4 @@ fcitx5-altype/build/
 fcitx5-altype/compile_commands.json
 .public/
 *.swp
+.demo-cache/

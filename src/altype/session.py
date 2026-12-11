@@ -8,6 +8,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
+from . import config as config_mod
 from . import rules, secrets
 from .ai import AIBlocked, AIError, Cancelled, SessionAI, Transport
 from .model import GROUPS, Action, Candidate, Item, Request, Status, Subject, Target, Verdict
@@ -259,12 +260,18 @@ class Session:
         t = cand.target
         if isinstance(t, Target):
             return t
-        return {
+        if t not in ("main", "sentence", "word", "selection", "line"):
+            return None
+        found = {
             "main": self.subject.main,
             "sentence": self.subject.sentence,
             "word": self.subject.word,
             "selection": self.subject.selection,
-        }.get(t)
+            "line": self.subject.line,
+        }[t]
+        # No such text here (an empty field, a needs_text: false plugin):
+        # a pick types the row at the cursor.
+        return found if found is not None else Target("", "before", 0)
 
 
 class PluginSession:
@@ -313,10 +320,7 @@ class PluginSession:
         overrides = self._session.config.plugin_overrides(self._plugin.name, self._session.place)
         if not overrides:
             return self._plugin.settings
-        merged = {**self._plugin.settings, **overrides}
-        if isinstance(self._plugin.settings.get("settings"), dict) and isinstance(overrides.get("settings"), dict):
-            merged["settings"] = {**self._plugin.settings["settings"], **overrides["settings"]}
-        return merged
+        return config_mod.merge_plugin(self._plugin.settings, overrides)
 
     @property
     def config(self) -> Config:

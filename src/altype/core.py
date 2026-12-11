@@ -26,7 +26,7 @@ from typing import Any
 from . import config as config_mod
 from . import history, look, rules
 from .ai import Transport, default_transport
-from .command import CommandPlugin
+from .command import RESERVED, CommandPlugin
 from .model import Action, Candidate, Info, Request, Status
 from .plugin import Plugin
 from .session import Session
@@ -135,6 +135,25 @@ class Altype:
     def _current_stamp(self) -> tuple[Any, ...]:
         return self._stamp_of(self._files())
 
+    def _rule_override_problems(self, plugins: dict[str, Plugin]) -> list[str]:
+        """A rule can change a command plugin's settings: per place, but not
+        how it runs (command, timeout, scope...): say so, not ignore it."""
+        problems = []
+        top = self.config.rules if isinstance(self.config.rules, dict) else {}
+        for rname, rule in top.items():
+            plugs = rule.get("plugins") if isinstance(rule, dict) else None
+            if not isinstance(plugs, dict):
+                continue
+            for pname, over in plugs.items():
+                if not isinstance(plugins.get(str(pname)), CommandPlugin) or not isinstance(over, dict):
+                    continue
+                for key in over:
+                    if key in RESERVED and key != "settings":
+                        problems.append(
+                            f"{self.config.path.name}: rule {rname}: plugins.{pname}.{key}: has no effect,"
+                            f" a rule changes only a command plugin's settings:")
+        return problems
+
     def reload(self, force: bool = False) -> None:
         """Rereads config.yaml and the plugin files if any changed; keeps a
         plugin whose settings did not change."""
@@ -158,11 +177,12 @@ class Altype:
                     lookup = entry.base or entry.name
                     cls = classes.get(lookup)
                     if cls is None:
-                        problems.append(f"{where}: no plugin named {lookup!r} is installed{rules.did_you_mean(lookup, classes)}")
+                        problems.append(f"{where}: {entry.name}: no plugin named {lookup!r} is installed"
+                                        f"{rules.did_you_mean(lookup, classes)}")
                         continue
                 settings = {k: v for k, v in entry.settings.items() if k != "when"}
                 if "when" in entry.settings:
-                    problems += [f"{where}: when: {p}" for p in rules.check_when(entry.settings["when"])]
+                    problems += [f"{where}: {entry.name}: when: {p}" for p in rules.check_when(entry.settings["when"])]
                 old = self._plugins.get(entry.name)
                 if old is not None and old.settings == settings and type(old) is cls and old.folder == (entry.path or self.config.path).parent:
                     plugin = old
@@ -185,6 +205,7 @@ class Altype:
             for name, old in self._plugins.items():
                 if plugins.get(name) is not old:
                     self._teardown(old)
+            problems += self._rule_override_problems(plugins)
             self._plugins = plugins
             self.problems = problems
 
@@ -466,8 +487,8 @@ class Altype:
         part = session.call("header", only=lead) if lead else []
         part = part[0] if part else None
         extra = look.as_line(part, "italic") if part else []
-        if lead and lead.verb and session.subject.text:
-            text = session.subject.text
+        text = lead.subject_text(session.subject) if lead else ""
+        if lead and lead.verb and text:
             max_c = self.config.max_chars()
             prefix_w = look.line_width([look.seg(f"{lead.verb} \u201c\u201d")])
             extra_w = (4 + look.line_width(extra)) if extra else 0
@@ -517,7 +538,7 @@ class Altype:
 
         up, down = (keys.get("up") or [""])[0], (keys.get("down") or [""])[0]
         if up and down:
-            add([look.key_segments(up) + look.key_segments(down)])
+            add([look.key_segments(up) + look.key_segments(down)], "move")
         if keys.get("more"):
             add([keys["more"][0]], "more")
         pick: list[Any] = [keys["pick"][0]] if keys.get("pick") else []
@@ -539,6 +560,7 @@ class Altype:
     ) -> dict[str, Any]:
         more = expanded.get(id)
         all_lines = lines + [[look.seg(x, "italic")] for x in (more or [])]
+        plain_lines = [look.plain([line]) for line in all_lines[1:]]  # before wrapping
         if max_width > 0:
             wrapped: list[look.Line] = []
             for line in all_lines:
@@ -549,7 +571,8 @@ class Altype:
             "label": key,  # the key that picks it ("1"), or ""
             "text": look.plain(lines[:1]),
             "comment": look.plain([comment]),
-            "lines": [look.plain([line]) for line in all_lines[1:]],
+            # Plain text, not wrapped: "look" holds the lines as drawn.
+            "lines": plain_lines,
             "expanded": more is not None,
             "kind": kind,
             "pickable": pickable,

@@ -359,6 +359,7 @@ public:
         handlers_.emplace_back(instance_->watchEvent(
             fcitx::EventType::InputContextFocusOut, fcitx::EventWatcherPhase::Default,
             [this](fcitx::Event &event) {
+                flushPendingEdit();
                 typed_.clear();
                 if (shown_) {
                     hide(static_cast<fcitx::InputContextEvent &>(event).inputContext(), "focus");
@@ -432,6 +433,9 @@ private:
     }
 
     void onKey(fcitx::KeyEvent &keyEvent) {
+        if (!keyEvent.isRelease()) {
+            flushPendingEdit(); // the key must come after the edit
+        }
         if (keyEvent.isRelease()) {
             // Rime redraws its own list on every event, releases included.
             if (shown_) {
@@ -998,6 +1002,7 @@ private:
     }
 
     void applyEdit(fcitx::InputContext *ic, json_object *edit) {
+        flushPendingEdit(); // an edit still waiting goes first
         const std::string mode = str(edit, "mode");
         const int chars = integer(edit, "delete");
         const std::string text = str(edit, "text");
@@ -1007,20 +1012,91 @@ private:
         savedList_.reset();
         rows_.clear();
         ic->inputPanel().reset();
+        const bool pacedBackSpace = !context_.beforeFromApp && chars > 0 && mode != "selection";
         if (mode == "composing") {
             ic->reset(); // the input method drops the text you were composing
-            deleteBefore(ic, chars);
+            if (!pacedBackSpace) {
+                deleteBefore(ic, chars);
+            }
         } else if (mode == "selection") {
             ic->deleteSurroundingText(context_.selectionOffset, context_.selectionSize);
-        } else {
+        } else if (!pacedBackSpace) {
             deleteBefore(ic, chars);
         }
-        if (!text.empty()) {
+        if (pacedBackSpace) {
+            // On Wayland terminals without surrounding-text support, forwardKey(BackSpace)
+            // travels over virtual_keyboard while commitString travels over input_method_v2.
+            // Pacing the BackSpaces avoids coalescing before committing.
+            pendingDeletes_ = chars;
+            pendingCommitText_ = text;
+            // Our copy of the typed text loses these characters now, as in
+            // deleteBefore(); the commit watcher adds `text` when it is typed.
+            typed_.resize(typed_.size() - std::min<size_t>(chars, typed_.size()));
+            schedulePacedEdit(ic->watch(), 2000);
+        } else if (!text.empty()) {
             ic->commitString(text);
         }
         ic->updatePreedit();
         ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
         loadBindings(true);
+    }
+
+    void schedulePacedEdit(fcitx::TrackableObjectReference<fcitx::InputContext> ref, uint64_t delayUs) {
+        pendingIc_ = std::move(ref);
+        // accuracy=1 disables sd-event's default 250ms timer slack (0 means default slack).
+        pendingCommit_ = instance_->eventLoop().addTimeEvent(
+            CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + delayUs, 1,
+            [this](fcitx::EventSourceTime *source, uint64_t) {
+                auto *target = pendingIc_.get();
+                if (!target) {
+                    pendingDeletes_ = 0;
+                    pendingCommitText_.clear();
+                    source->setEnabled(false);
+                    return true;
+                }
+                const fcitx::Key bs(FcitxKey_BackSpace, fcitx::KeyStates(), 22);
+                const int ts = static_cast<int>((fcitx::now(CLOCK_MONOTONIC) / 1000) & 0x3FFFFFFF);
+                if (pendingDeletes_ > 0) {
+                    target->forwardKey(bs, false, ts);
+                    pendingDeletes_--;
+                    source->setNextInterval(pendingDeletes_ > 0 ? 2000 : 25000);
+                    source->setOneShot();
+                } else {
+                    source->setEnabled(false);
+                    if (!pendingCommitText_.empty()) {
+                        std::string text = std::move(pendingCommitText_);
+                        pendingCommitText_.clear();
+                        target->commitString(text);
+                        target->updatePreedit();
+                        target->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+                    }
+                }
+                return true;
+            });
+    }
+
+    // Finishes a paced edit at once: before a new key, edit, or focus change,
+    // so nothing lands between its BackSpaces and its text, and no text is lost.
+    void flushPendingEdit() {
+        if (pendingDeletes_ == 0 && pendingCommitText_.empty()) {
+            return;
+        }
+        if (pendingCommit_) {
+            pendingCommit_->setEnabled(false);
+        }
+        if (auto *target = pendingIc_.get()) {
+            // A forwarded press is enough: the Wayland frontend adds the release.
+            const fcitx::Key bs(FcitxKey_BackSpace, fcitx::KeyStates(), 22);
+            int ts = static_cast<int>((fcitx::now(CLOCK_MONOTONIC) / 1000) & 0x3FFFFFFF);
+            for (; pendingDeletes_ > 0; pendingDeletes_--) {
+                target->forwardKey(bs, false, ts++);
+            }
+            if (!pendingCommitText_.empty()) {
+                target->commitString(pendingCommitText_);
+            }
+        }
+        pendingDeletes_ = 0;
+        pendingCommitText_.clear();
     }
 
     // Deletes `chars` committed characters before the cursor.
@@ -1032,9 +1108,11 @@ private:
             ic->deleteSurroundingText(-chars, chars);
             return;
         }
+        const fcitx::Key bs(FcitxKey_BackSpace, fcitx::KeyStates(), 22);
+        const int base = static_cast<int>((fcitx::now(CLOCK_MONOTONIC) / 1000) & 0x3FFFFFFF);
         for (int i = 0; i < chars; i++) {
-            ic->forwardKey(fcitx::Key(FcitxKey_BackSpace), false);
-            ic->forwardKey(fcitx::Key(FcitxKey_BackSpace), true);
+            ic->forwardKey(bs, false, base + i * 2);
+            ic->forwardKey(bs, true, base + i * 2 + 1);
         }
         typed_.resize(typed_.size() - std::min<size_t>(chars, typed_.size()));
     }
@@ -1153,6 +1231,10 @@ private:
 
     std::unique_ptr<fcitx::EventSourceIO> replyIO_;
     std::unique_ptr<fcitx::EventSourceIO> oldReplyIO_;
+    std::unique_ptr<fcitx::EventSourceTime> pendingCommit_;
+    fcitx::TrackableObjectReference<fcitx::InputContext> pendingIc_;
+    int pendingDeletes_ = 0;
+    std::string pendingCommitText_;
     int replyFd_ = -1;
     std::string replyBuf_;
 };

@@ -21,6 +21,7 @@ import logging
 import os
 import selectors
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -28,7 +29,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import rules, secrets
-from .model import Candidate, Info, Item, Verdict
+from .model import Candidate, Info, Item, Subject, Target, Verdict
 from .plugin import Plugin
 from .session import PluginSession
 
@@ -36,11 +37,32 @@ log = logging.getLogger("altype")
 
 VERSION = 1
 PROTOCOLS = ("jsonl", "text", "lines", "jsonrpc")
-SCOPES = ("auto", "sentence", "word", "selection")
+SCOPES = ("auto", "sentence", "line", "word", "selection")
 RESERVED = frozenset({
     "command", "args", "env", "pipe", "protocol", "scope",
     "title", "verb", "status", "timeout", "needs_text", "judges", "when", "settings",
 })
+
+
+def error_line(stderr: str, rc: int) -> str:
+    """The one line of a failed command's stderr worth showing: the first,
+    or if a Python traceback is in it, the traceback's last line (the
+    exception), even after other output."""
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    if not lines:
+        return f"exited with status {rc}"
+    if any(line.startswith("Traceback (most recent call last)") for line in lines):
+        return lines[-1]
+    return lines[0]
+
+
+def _signal(proc: subprocess.Popen[bytes], sig: int) -> None:
+    """Send `sig` to the command and everything it started: `pipe:` runs
+    sh -c, and stopping only sh would leave its children running."""
+    try:
+        os.killpg(proc.pid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
 
 
 class _Pending:
@@ -74,6 +96,7 @@ class _JsonRpcClient:
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            start_new_session=True,  # its own process group: see _signal
         )
         self._proc = proc
         self._err_lines.clear()
@@ -215,15 +238,7 @@ class _JsonRpcClient:
         try:
             proc.wait(timeout=1.0)
         except subprocess.TimeoutExpired:
-            try:
-                proc.terminate()
-                proc.wait(timeout=1.0)
-            except Exception:
-                try:
-                    proc.kill()
-                    proc.wait(timeout=1.0)
-                except Exception:
-                    pass
+            CommandPlugin._stop(proc)
         if self._reader is not None:
             self._reader.join(timeout=1.0)
             self._reader = None
@@ -386,6 +401,9 @@ class CommandPlugin(Plugin):
         if blocked := s.config.never_send(s.place):
             s.add(Info(f"{self.name}: not sent (never_send rule {blocked!r} matches here)"))
             return
+        if s.ai.dry_run:
+            self._dry_run(s)
+            return
         if "status" in self.settings:
             status = str(self.settings.get("status") or "") or None
         else:
@@ -394,6 +412,27 @@ class CommandPlugin(Plugin):
             s.spawn(self._run_rpc, status=status)
         else:
             s.spawn(self._run, status=status)
+
+    def _dry_run(self, s: PluginSession) -> None:
+        """--dry-run: run nothing, keep what the command would get. Altype
+        cannot see where a command sends its input, so it may leave the machine."""
+        spec = self._argv()
+        if spec is None:
+            s.add(Info(f"{self.name}: invalid command or pipe setting"))
+            return
+        cmd, _ = spec
+        if self._protocol() == "jsonrpc":
+            data = json.dumps({"method": "altype/open", "params": self._request_doc(s)}, ensure_ascii=False)
+        else:
+            data = self._payload(s).decode("utf-8")
+        s.ai.note_sent({
+            "to": "command",
+            "plugin": self.name,
+            "command": cmd if isinstance(cmd, str) else " ".join(cmd),
+            "protocol": self._protocol(),
+            "text": data,
+        })
+        s.add(Info(f"{self.name}: dry run, command not run"))
 
     def details(self, s: PluginSession, item: Item | None) -> list[str] | None:
         if self._protocol() != "jsonrpc":
@@ -419,10 +458,21 @@ class CommandPlugin(Plugin):
             return [str(x) for x in res["lines"]]
         return None
 
+    def _base(self, s: PluginSession) -> Target | None:
+        """The target the request's text comes from (the plugin's scope)."""
+        return self._scope_target(s.subject)
+
+    def _scope_target(self, subject: Subject) -> Target | None:
+        name = self._target_name()
+        return subject.main if name == "main" else getattr(subject, name, None)
+
+    def subject_text(self, subject: Subject) -> str:
+        target = self._scope_target(subject)
+        return target.text if target is not None else subject.text
+
     def _request_doc(self, s: PluginSession) -> dict[str, Any]:
         scope = self._scope()
-        target_name = self._target_name(scope)
-        target_obj = getattr(s.subject, target_name, None)
+        target_obj = self._base(s)
         text = target_obj.text if target_obj is not None else s.subject.text
         req = s.subject.request
         patterns = s.subject.settings.mask_secrets
@@ -434,14 +484,20 @@ class CommandPlugin(Plugin):
             "selection": secrets.mask(req.selection, patterns=patterns),
             "composing": secrets.mask(req.composing, patterns=patterns),
             "app": req.app,
-            "window": dict(s.place),
+            # The window as the front end saw it, one string per field (not
+            # the lists rules match against). Titles can hold secrets too.
+            "window": {
+                str(k): secrets.mask(v, patterns=patterns) if isinstance(v, str) else v
+                for k, v in (req.window or {}).items()
+            },
             "settings": self._extra_settings(s.settings),
         }
 
     def _payload(self, s: PluginSession) -> bytes:
         doc = self._request_doc(s)
         if self._protocol() != "jsonl":
-            return str(doc["text"]).encode("utf-8")
+            # One line of text ends in a newline, as Unix tools (tac, wc, read) expect.
+            return (str(doc["text"]) + "\n").encode("utf-8")
         return (json.dumps(doc, ensure_ascii=False) + "\n").encode("utf-8")
 
     def _emit_obj(self, s: PluginSession, obj: dict[str, Any]) -> bool:
@@ -463,8 +519,16 @@ class CommandPlugin(Plugin):
             ))
             return True
         if "text" in obj:
-            raw_scope = str(obj.get("scope") or self._scope())
-            target = self._target_name(raw_scope if raw_scope in SCOPES else self._scope())
+            target: Target | str
+            if "replace" in obj:
+                part = self._part(s, obj["replace"])
+                if isinstance(part, str):
+                    s.add(Info(f"{self.name}: {part}"))
+                    return False
+                target = part
+            else:
+                raw_scope = str(obj.get("scope") or self._scope())
+                target = self._target_name(raw_scope if raw_scope in SCOPES else self._scope())
             lines = [str(x) for x in obj.get("lines") or []]
             s.add(Candidate(
                 text=str(obj["text"]),
@@ -479,6 +543,23 @@ class CommandPlugin(Plugin):
             ))
             return True
         return False
+
+    def _part(self, s: PluginSession, span: Any) -> Target | str:
+        """The target for a row's "replace": [start, end], counted in
+        characters (code points) of the request's text; or why it cannot be."""
+        if not (isinstance(span, list) and len(span) == 2
+                and all(isinstance(n, int) and not isinstance(n, bool) for n in span)):
+            return "replace: must be [start, end], two whole numbers"
+        base = self._base(s)
+        if base is None:
+            return "replace: no text to replace here"
+        if secrets.mask(base.text, patterns=s.subject.settings.mask_secrets) != base.text:
+            # The plugin saw masked text, so its positions do not match yours.
+            return "replace: not possible here, a secret in your text was masked"
+        part = base.sub(span[0], span[1])
+        if part is None:
+            return f"replace: {span} is outside the text ({len(base.text)} characters)"
+        return part
 
     def _emit_line(self, s: PluginSession, line: str, proto: str) -> bool:
         stripped = line.strip()
@@ -545,6 +626,7 @@ class CommandPlugin(Plugin):
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
+                start_new_session=True,  # its own process group: see _signal
             )
         except OSError as e:
             s.add(Info(f"{self.name}: {e.strerror or e}"))
@@ -644,20 +726,19 @@ class CommandPlugin(Plugin):
                 emitted = True
 
         if rc != 0 and not emitted:
-            err_text = err_buf.decode("utf-8", errors="replace").strip()
-            first = err_text.splitlines()[0] if err_text else f"exited with status {rc}"
-            s.add(Info(f"{self.name}: {first}"))
+            s.add(Info(f"{self.name}: {error_line(err_buf.decode('utf-8', errors='replace'), rc)}"))
 
     @staticmethod
     def _stop(proc: subprocess.Popen[bytes]) -> None:
         if proc.poll() is not None:
+            _signal(proc, signal.SIGKILL)  # children it left behind, if any
             return
+        _signal(proc, signal.SIGTERM)
         try:
-            proc.terminate()
             proc.wait(timeout=1.0)
-        except Exception:
+        except subprocess.TimeoutExpired:
+            _signal(proc, signal.SIGKILL)
             try:
-                proc.kill()
                 proc.wait(timeout=1.0)
-            except Exception:
+            except subprocess.TimeoutExpired:
                 pass

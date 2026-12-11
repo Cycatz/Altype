@@ -63,14 +63,14 @@ def test_config_problems_name_their_file(tmp_path):
 
 def test_no_config_file_gives_defaults(tmp_path):
     cfg = load(tmp_path / "none.yaml")
-    assert cfg.problems == [] and cfg.open == {"rewrite": ["Alt+slash"], "menu": ["Alt+comma"]}
+    assert cfg.problems == [] and cfg.open == {"menu": ["Alt+slash"]}
     assert [e.name for e in cfg.plugins] == ["rewrite", "translate", "ask", "menu"]
 
 
 def test_default_keys_only_for_plugins_that_are_on(tmp_path):
     (tmp_path / "config.yaml").write_text("plugins:\n  rewrite: {}\n")
     cfg = load(tmp_path / "config.yaml")
-    assert cfg.problems == [] and cfg.open == {"rewrite": ["Alt+slash"]}
+    assert cfg.problems == [] and cfg.open == {}
 
 
 def test_text_settings_with_place_rules(tmp_path):
@@ -150,4 +150,6 @@ def test_readme_example_config_is_valid(tmp_path):
     assert cfg.problems == []
     fix = next(e for e in cfg.plugins if e.name == "fix")
     assert fix.settings["settings"]["action"] == "fix"
-    assert fix.settings["settings"]["instructions"] == ["no-em-dash", "my-voice"]
+    # use: rewrite brings along what fix does not set itself.
+    assert fix.settings["command"] == "altype-llm"
+    assert fix.settings["protocol"] == "jsonrpc"

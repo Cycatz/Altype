@@ -3,9 +3,8 @@
 # Lines marked `careful` send or store more of your text.
 
 triggers:                     # which key triggers which plugin
-  rewrite: [Alt+slash]        # default
-  menu: [Alt+comma]           # default: reach every other plugin for the same text
-  # dictionary: [Alt+period]  # optional shortcut
+  menu: [Alt+slash]           # default: reach every plugin for the text at your cursor
+  # rewrite: [Alt+period]     # optional direct shortcut
 
 keys:                         # navigation inside a list (defaults shown)
   down: [Down]

@@ -30,9 +30,13 @@ args: [-c, "tr a-z A-Z"]
 protocol: text
 #+end_src
 
-Altype handles reading text from the app, finding the sentence or word, drawing
-the list, streaming rows, and applying the edit. Your command turns input text
+Altype reads the text from the app, finds the sentence, line, or word, draws
+the list, streams rows, and applies the edit. Your command turns input text
 into output rows.
+
+If you are an AI agent writing a plugin, start with
+[[file:agent-plugins.md][agent-plugins.md]]: the steps, the test commands,
+and a worked example.
 
 * Config keys
 
@@ -44,7 +48,7 @@ into output rows.
 | =env=        | ={}=                         | Extra environment variables merged into the process environment.                                           |
 | =pipe=       | (either =command= or =pipe=) | Shorthand: runs a shell command string via =/bin/sh -c= with default =protocol: text=.                     |
 | =protocol=   | =jsonl= (=text= for =pipe=)  | Wire format: =jsonl=, =text=, =lines=, =jsonrpc=.                                                          |
-| =scope=      | =auto=                       | Which text to send and replace by default: =auto=, =sentence=, =word=, =selection=.                        |
+| =scope=      | =auto=                       | Which text to send and replace by default: =auto=, =sentence=, =line=, =word=, =selection=.                |
 | =title=      | plugin name                  | Display name in the menu.                                                                                  |
 | =verb=       | =""=                         | Header prefix before your text (for example, ="Check"=).                                                   |
 | =status=     | "<title>..."                 | Status line shown while the command runs (set =""= to hide).                                               |
@@ -55,10 +59,19 @@ into output rows.
 | =settings=   | ={}=                         | Plugin-specific settings sent in JSONL/JSON-RPC =settings= (deep-merged with =use:=).                      |
 # END: generated command-keys
 
-Put plugin-specific options under =settings:=; Altype forwards them in the
-=settings= field of JSONL and JSON-RPC requests, and deep-merges =settings:=
-when using =use:=. Any other unknown key at the top of a command plugin block is
-reported by =altype check=.
+- =scope=: =auto= is the selection if there is one, else the sentence.
+  =sentence= is the last sentence before the cursor; =?=, =!=, and =...= end
+  a sentence. =line= is the whole last line before the cursor, so use it when
+  your plugin has its own syntax with those characters (such as
+  =sandy ? beach=). =word= is the last word. Only =auto= uses a selection.
+- =settings:=: plugin-specific options. Altype sends them in the =settings=
+  field of JSONL and JSON-RPC requests. Any other unknown key at the top of a
+  command plugin block is reported by =altype check=.
+- =needs_text: false=: the list opens even with no text. A pick then types
+  the row at the cursor. With text, a pick replaces it as usual.
+- =when:=: the same filters as in =rules:= (=app=, =title=, =program=,
+  =args=, =command=, =cwd=). Elsewhere the plugin is not in the menu, and its
+  trigger key says it is off here.
 
 * Wire format: =protocol: jsonl=
 
@@ -68,65 +81,116 @@ reported by =altype check=.
 {
   "v": 1,
   "text": "I has a apple",
-  "scope": "sentence",
+  "scope": "auto",
   "before": "Hi. I has a apple",
   "selection": "",
   "composing": "",
   "app": "firefox",
-  "window": {"program": "firefox", "title": "..."},
+  "window": {"title": "Mail", "app_id": "firefox", "program": "firefox", "command": "/usr/bin/firefox", "cwd": "/home/me"},
   "settings": {}
 }
 #+end_src
 
+| Field       | Meaning                                                                                                       |
+|-------------+---------------------------------------------------------------------------------------------------------------|
+| =v=         | Spec version, =1=.                                                                                            |
+| =text=      | The text for your =scope=, secrets masked. A pick replaces all of it, or the part you name with =replace=.    |
+| =scope=     | Your plugin's =scope= setting, as written (=auto= stays =auto=: check =selection= to see which it was).      |
+| =before=    | All text before the cursor that the app shares.                                                               |
+| =selection= | The selected text, or =""=.                                                                                   |
+| =composing= | Text still being composed (such as Rime's preedit), or =""=.                                                  |
+| =app=       | The front end's name for the app, or =""=.                                                                    |
+| =window=    | Strings when known: =title=, =app_id=, =program=, =command=, =cwd=; also =pid= and =backend=. Any can be missing. |
+| =settings=  | Your plugin's =settings:=, deep-merged with =use:= and with matching =rules:=.                               |
+
+Only =text= follows =scope=. The other text fields are sent as they are
+(secrets masked). In =altype try=, =app= and =window= are empty unless you
+pass =--app=, =--title=, or =--command=.
+
 ** Stdout (JSON Lines, streamed)
 
 Write one JSON object per line and flush after each line. Rows appear in the
-list as they arrive. Empty lines are ignored.
+list as they arrive. Empty lines are ignored. A line that is not JSON becomes
+an info row such as =myplugin: invalid JSON: Expecting value=, and an object
+with none of =text=, =info=, or =verdict= is ignored.
 
-Candidate row (pickable replacement):
+*** Candidate row (pickable)
 
 #+begin_src json
 {"text": "I have an apple", "note": "grammar", "tag": "fix"}
 #+end_src
 
-| Field     | Required | Meaning                                                                   |
-|-----------+----------+---------------------------------------------------------------------------|
-| =text=    | yes      | Replacement text to insert when picked.                                   |
-| =note=    | no       | Short comment under the candidate.                                        |
-| =tag=     | no       | Small label on the right (defaults to the plugin's name).                 |
-| =tone=    | no       | Icon hint: =chat=, =daily=, =formal=, =both=, or =""=.                    |
-| =scope=   | no       | Override scope for this row: =auto=, =sentence=, =word=, or =selection=.  |
-| =display= | no       | Text shown in the list if different from =text=.                          |
-| =lines=   | no       | Extra detail lines (list of strings).                                     |
-| =group=   | no       | Row group (=new= by default).                                             |
+| Field     | Required | Meaning                                                                                  |
+|-----------+----------+------------------------------------------------------------------------------------------|
+| =text=    | yes      | The text a pick types in place of your text.                                             |
+| =display= | no       | Text shown in the list, if not =text=.                                                   |
+| =note=    | no       | Short comment under the row.                                                             |
+| =tag=     | no       | Small label on the right (default: the plugin's name; =""= for none).                    |
+| =tone=    | no       | Icon hint: =chat=, =daily=, =formal=, =both=, or =""=.                                   |
+| =lines=   | no       | Extra detail lines (list of strings).                                                    |
+| =replace= | no       | =[start, end]=: replace only these characters of the request's =text= (see below).       |
+| =scope=   | no       | Replace this text, not your plugin's scope: =auto=, =sentence=, =line=, =word=, =selection=. |
+| =group=   | no       | Where the row sorts: =fix= (above info rows), =known=, or =new= (the default).          |
+| =data=    | no       | Any JSON object. Altype keeps it with the row and sends it back in =altype/details=.     |
 
-Info row (read-only line, not pickable):
+Rows sort by group, then by plugin, then in the order you sent them:
+verdict, =fix=, info rows, =known=, =new=, then any other group name.
+
+*** Replacing part of the text
+
+By default a pick replaces all of the request's =text=. To change only a few
+words, give =replace: [start, end]=: positions in =text=, counted in
+characters (Unicode code points, as Python counts them; JavaScript counts
+UTF-16 units, so convert). The row's =text= replaces only those characters,
+and the rest stays. For =text: "we waited ? the beach"=:
 
 #+begin_src json
-{"info": "has -> have", "note": "subject-verb agreement", "tag": ""}
+{"text": "on", "replace": [10, 11], "display": "waited on the"}
 #+end_src
 
-Verdict (optional judgment on the user's text; set =judges: true= in config):
+The pick gives =we waited on the beach=. A row with =replace= ignores =scope=.
+If =replace= is not two whole numbers inside =text=, Altype shows an info row
+(=replace: [5, 999] is outside the text (7 characters)=). If a secret in your
+text was masked, the positions do not match your text, so Altype shows an
+info row and drops the candidate.
+
+*** Info row (read-only, not pickable)
+
+#+begin_src json
+{"info": "has -> have", "note": "subject-verb agreement", "tag": "", "lines": ["more detail"]}
+#+end_src
+
+*** Verdict (a judgment on the user's text)
+
+Set =judges: true= in the config (or in the =initialize= result of a
+=jsonrpc= server), then send:
 
 #+begin_src json
 {"verdict": {"ok": false, "comment": "1 grammar issue"}}
 #+end_src
 
+It shows on the "Keep yours" row: ⚠️ for =ok: false=, ✅ for =ok: true=, no
+icon for =ok: null=, with the comment under it.
+
 * Wire formats: =protocol: text= and =protocol: lines=
 
-- =protocol: text=: Altype writes =text= (plain UTF-8) to stdin. When the
-  command finishes, stdout (with trailing newline stripped) becomes one
-  candidate row.
-- =protocol: lines=: Altype writes =text= (plain UTF-8) to stdin. Each
-  non-empty stdout line becomes a candidate row as it is flushed.
+Altype writes =text= to stdin as plain UTF-8, with a newline at the end (as
+Unix tools such as =tac= and =wc -l= expect), then closes stdin.
 
-Both work with either =command:= or =pipe:=.
+- =protocol: text=: when the command finishes, all of stdout (trailing
+  newlines stripped) becomes one candidate row.
+- =protocol: lines=: each non-empty stdout line becomes a candidate row as it
+  is flushed.
+
+Both work with either =command:= or =pipe:=. A pick replaces the text of your
+=scope=.
 
 * Wire format: =protocol: jsonrpc= (long-running server)
 
 For plugins that load heavy data (dictionaries, local models) or support
 follow-up details (=→=). Uses newline-delimited JSON-RPC 2.0 over stdio, like
-MCP and ACP:
+MCP and ACP. Rows are the same JSON objects as in =protocol: jsonl=,
+including =replace= and verdicts.
 
 #+begin_src yaml
 plugins:
@@ -140,37 +204,106 @@ plugins:
    #+begin_src json
    {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"v": 1, "name": "dict", "settings": {}}}
    #+end_src
-   The server replies with optional defaults (=title=, =verb=, =judges=, =needs_text=):
+   The server replies with optional defaults (=title=, =verb=, =judges=,
+   =needs_text=). Keys set in =config.yaml= win:
    #+begin_src json
-   {"jsonrpc": "2.0", "id": 1, "result": {"title": "Dictionary"}}
+   {"jsonrpc": "2.0", "id": 1, "result": {"title": "Dictionary", "verb": "Look up"}}
    #+end_src
-2. Open (=altype/open=): Altype sends the request with a ="session"= ID. The
-   server can stream rows as notifications while working:
+2. Open (=altype/open=): the params are the =jsonl= stdin object above, plus
+   ="session"=, an ID for this list:
    #+begin_src json
-   {"jsonrpc": "2.0", "method": "altype/row", "params": {"session": "1", "row": {"text": "hello", "note": "greeting"}}}
+   {"jsonrpc": "2.0", "id": 2, "method": "altype/open", "params": {"session": "1", "v": 1, "text": "hello", "scope": "word", "...": "..."}}
    #+end_src
-   Then reply to the request (optionally with extra ="rows"=):
+   The server can stream rows (or a verdict) as notifications while working:
    #+begin_src json
-   {"jsonrpc": "2.0", "id": 2, "result": {}}
+   {"jsonrpc": "2.0", "method": "altype/row", "params": {"session": "1", "row": {"text": "hi", "note": "greeting", "data": {"sense": 1}}}}
    #+end_src
-3. Details (=altype/details=): When the user presses =→= on a row, Altype sends
+   Then reply to the request, optionally with more rows:
+   #+begin_src json
+   {"jsonrpc": "2.0", "id": 2, "result": {"rows": [{"text": "hey"}]}}
+   #+end_src
+3. Details (=altype/details=): when the user presses =→= on a row, Altype sends
    ={"session": "1", "row": {"id": "...", "text": "...", "data": {...}}}=
-   (=row: null= for "Keep yours"). The server replies ={"lines": ["..."]}=.
-4. Cancel (=altype/cancel=): If the user closes the list while =altype/open= is
+   (=row: null= for "Keep yours"). =data= is the row's own =data=. The server
+   replies ={"lines": ["..."]}=, shown in italic under the row.
+4. Cancel (=altype/cancel=): if the user closes the list while =altype/open= is
    still running, Altype sends a notification ={"session": "1"}=.
-5. Shutdown (=shutdown=): On reload or exit, Altype sends a =shutdown=
+5. Shutdown (=shutdown=): on reload or exit, Altype sends a =shutdown=
    notification and closes stdin.
 
 * Lifecycle and errors
 
-- Commands run on a worker thread with working directory set to the config
-  file's folder.
-- If the user closes the list (Esc or picks another row) while the command is
-  still running, Altype terminates the process.
-- If the command exits non-zero and produced no rows, the first line of stderr
-  is shown as an info row.
+- Commands run in the config file's folder, each in its own process group.
+- If the user closes the list (Esc, or a pick) while the command still runs,
+  or it passes =timeout=, Altype stops it and everything it started (such as
+  the children of a =pipe:= shell). A timeout shows =myplugin: timed out
+  after 15s=.
+- If the command exits non-zero and sent no rows, Altype shows one line of
+  stderr as an info row: the first line, or for a Python traceback its last
+  line (the exception). Rows it sent before failing stay.
+- =never_send= rules block command plugins too: the list says =not sent=.
+- Altype rereads =config.yaml= and the plugin files it imports when they
+  change, the next time a list opens. New trigger keys need =altype reload=.
 - =altype check= validates =command=, =args=, =env=, =pipe=, =protocol=,
-  =scope=, and =timeout=, and checks that =command= exists and is executable.
+  =scope=, =timeout=, and =when=, and checks that =command= exists and is
+  executable.
+
+* Testing with =altype try=
+
+=altype try= opens a list in the terminal, with no front end:
+
+#+begin_src sh
+altype check
+altype try "teh cat" -p fix                     # the list
+altype try "teh cat" -p fix --pick 1            # the edit, and the text after it
+altype try "x" -p fix --selection "teh cat"     # as if you selected text
+altype try "Done. " -p fix --composing "我今天"  # as if Rime were composing
+altype try "teh cat" -p fix --more 1            # press → on row 1 (jsonrpc details)
+altype try "teh cat" -p fix --app kate --title notes.org --command "kate notes.org"
+altype try "teh cat" -p fix --dry-run           # run nothing; show what each plugin would get
+#+end_src
+
+=--pick= and =--more= take the number a row shows, =0= or =keep= for "Keep
+yours", or a row ID. A wrong row prints the rows there are. =--dry-run= runs
+no command plugin: Altype cannot see where a command sends its input, so it
+shows the input and treats it as leaving the machine. (A =jsonrpc= server
+still starts on load, and gets only =initialize=.)
+
+* Importing and overriding with =use:=
+
+Any plugin entry can inherit from a YAML file or another plugin with =use:=.
+Keys you give replace the inherited ones, except =settings:=, which
+deep-merges (nested mappings merge key by key):
+
+#+begin_src yaml
+plugins:
+  speller:
+    command: ./speller.py
+    settings: {lang: en, limits: {rows: 5, words: 3}}
+  speller-de:
+    use: speller
+    settings: {lang: de, limits: {rows: 8}}   # gets limits {rows: 8, words: 3}
+  custom-pipe:
+    use: base-pipe.yaml
+    scope: word
+#+end_src
+
+* Per-place settings with =rules:=
+
+A rule can change a command plugin's =settings:= where it matches. They
+deep-merge the same way:
+
+#+begin_src yaml
+rules:
+  mail:
+    when: {app: thunderbird}
+    plugins:
+      speller:
+        settings: {lang: de}
+#+end_src
+
+A rule cannot change how a command runs (=command=, =timeout=, =scope=,
+=title=, and the other config keys): =altype check= reports it.
 
 * Built-in example: =altype-llm=
 
@@ -209,7 +342,8 @@ rules:
     when: {program: "^(n?vim|hx)$", args: COMMIT_EDITMSG}
     plugins:
       rewrite:
-        add_instructions: [commit-style]
+        settings:
+          add_instructions: [commit-style]
 #+end_src
 
 Instruction names resolve to =<name>.md= or =<name>/SKILL.md= in
@@ -217,21 +351,12 @@ Instruction names resolve to =<name>.md= or =<name>/SKILL.md= in
 lines is stripped, and files are reread when modified. Set =instructions: []= to
 disable built-in instructions.
 
-* Importing and overriding with =use:=
+* Example: NetSpeak phrase search
 
-Any plugin entry can inherit from a YAML file or another plugin with =use:=,
-overriding only the keys you specify:
-
-#+begin_src yaml
-plugins:
-  llm-base: llm-base.yaml
-  llm-formal:
-    use: llm-base
-    system: "Rewrite in a formal tone."
-  custom-pipe:
-    use: base-pipe.yaml
-    scope: word
-#+end_src
+[[file:../example/plugins/netspeak/][example/plugins/netspeak]] is a complete
+=jsonl= plugin in one Python file with no dependencies. It uses =scope: line=,
+=replace=, =display=, =note=, info rows, and =settings=, and it sends your
+line to a web service. Read it as a model for your own.
 
 * Example: calling Emacs =gptel= with zero plugin code
 

@@ -269,7 +269,7 @@ def test_menu_live_filter_and_pick(stack):
     stack.surrounding("hi")
     assert stack.key("F3")
     ui = stack.wait_rows(lambda u: texts(u)[:-1] == ["Shout", "slow", "Prompted"])
-    assert ui["header"] == "Menu: "
+    assert ui["header"] == "Altype Menu: "
 
     # Typing filters the menu live; Enter picks the highlighted match.
     assert stack.key("s")
@@ -309,3 +309,45 @@ def test_password_fields_are_never_read(stack, secret):
     assert stack.key("slash", ALT)
     stack.wait_rows(lambda u: "HI" in texts(u))
     assert "SOAP" not in str(stack.signals)
+
+
+def test_terminal_edit_keeps_the_typed_copy_right(stack):
+    """An app without surrounding text (a terminal): altype keeps its own copy
+    of what you typed. A pick must drop the replaced characters from it, so
+    the next list sees only what is on screen."""
+    stack.call("SetCapability", "t", (CAP_CLIENT_PANEL,))
+    stack.call("FocusIn")
+    for name in ("h", "i"):
+        assert not stack.key(name)  # goes to the app; altype keeps a copy
+    assert stack.key("slash", ALT)
+    stack.wait_rows(lambda u: "HI" in texts(u))
+    assert stack.key("1")
+    stack.collect(lambda c: any(m == "CommitString" for m, _ in c.edits()))
+    backspaces = [b for m, b in stack.edits() if m == "ForwardKey"]
+    assert len(backspaces) == 2  # one press per character; the frontend adds the release
+    assert stack.edits()[-1] == ("CommitString", ("HI",))
+    # On screen now: "HI". The next list must see that, not "hiHI".
+    stack.signals.clear()
+    assert stack.key("slash", ALT)
+    ui = stack.wait_rows(lambda u: any(t in texts(u) for t in ("HI", "HIHI")))
+    assert "HIHI" not in texts(ui)
+
+
+def test_a_key_during_a_terminal_edit_comes_after_it(stack):
+    """A key typed while the BackSpaces are still being paced must not land
+    between them: the edit finishes before fcitx answers for the key."""
+    stack.call("SetCapability", "t", (CAP_CLIENT_PANEL,))
+    stack.call("FocusIn")
+    for name in ("h", "i"):
+        assert not stack.key(name)
+    assert stack.key("slash", ALT)
+    stack.wait_rows(lambda u: "HI" in texts(u))
+    stack.signals.clear()
+    assert stack.key("1")
+    # The edit starts when the daemon answers the pick: wait for its first BackSpace.
+    stack.collect(lambda c: any(m == "ForwardKey" for m, _ in c.edits()))
+    assert not stack.key("o")  # while it is still paced; the app types it after fcitx answers
+    # Signals sent before that answer are already here or queued: the whole edit.
+    seen = [m for m, _ in stack.signals] + [msg.header.fields[3] for msg in stack.queue]
+    assert seen.count("ForwardKey") == 2
+    assert "CommitString" in seen

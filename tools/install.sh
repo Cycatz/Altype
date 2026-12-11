@@ -9,23 +9,14 @@ export PKG_CONFIG_PATH="${HOME}/.local/lib64/pkgconfig:${HOME}/.local/lib/pkgcon
 WININFO_TAG="v0.4.1"
 WININFO_REPO="https://github.com/Cycatz/wininfo.git"
 
-missing=()
-for cmd in uv cmake pkg-config fcitx5 git python3; do
-  command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
-done
+# uv and rustup install into these, and a new login is not needed to use them.
+export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+
+# Find missing build dependencies, and offer to install them.
+"$REPO/tools/deps.sh"
+
 need_wininfo=0
-if command -v pkg-config >/dev/null 2>&1 && ! pkg-config --exists wininfo; then
-  need_wininfo=1
-  # make install builds libwininfo itself, which needs Rust.
-  command -v cargo >/dev/null 2>&1 || missing+=("cargo (Rust, to build libwininfo: https://rustup.rs)")
-fi
-if [ "${#missing[@]}" -gt 0 ]; then
-  echo "Missing prerequisites (see README.org -> Quick start):" >&2
-  for item in "${missing[@]}"; do
-    echo "  - $item" >&2
-  done
-  exit 1
-fi
+pkg-config --exists wininfo || need_wininfo=1
 
 if [ "$need_wininfo" = 1 ]; then
   echo "==> Building libwininfo $WININFO_TAG into ~/.local"
@@ -48,7 +39,37 @@ if [ "$need_wininfo" = 1 ]; then
 fi
 
 echo "==> Installing altype daemon"
-uv tool install --editable "$REPO"
+# Keep plugin packages installed into altype's tool environment (such as
+# `uv tool install --editable . --with-editable ~/my-plugin`): a plain
+# reinstall would drop them.
+keep=()
+receipt="$(uv tool dir 2>/dev/null)/altype/uv-receipt.toml"
+if [ -f "$receipt" ]; then
+  while IFS= read -r arg; do
+    [ -n "$arg" ] && keep+=("$arg")
+  done < <(python3 - "$receipt" <<'PY'
+import sys, tomllib
+with open(sys.argv[1], "rb") as f:
+    reqs = tomllib.load(f).get("tool", {}).get("requirements", [])
+for r in reqs:
+    name = r.get("name", "")
+    if name == "altype":
+        continue
+    if r.get("editable"):
+        print("--with-editable"); print(r["editable"])
+    elif r.get("directory") or r.get("path"):
+        print("--with"); print(r.get("directory") or r.get("path"))
+    elif r.get("git"):
+        print("--with"); print(f"{name} @ git+{r['git']}")
+    elif r.get("url"):
+        print("--with"); print(f"{name} @ {r['url']}")
+    elif name:
+        print("--with"); print(name + r.get("specifier", ""))
+PY
+  )
+fi
+[ "${#keep[@]}" -gt 0 ] && echo "    keeping: ${keep[*]}"
+uv tool install --editable "$REPO" "${keep[@]}"
 
 echo "==> Installing systemd user service"
 if systemctl --user show-environment >/dev/null 2>&1; then
@@ -69,15 +90,23 @@ addon_dir="${XDG_DATA_HOME:-$HOME/.local/share}/fcitx5/addon"
 mkdir -p "$addon_dir"
 cp "$REPO/fcitx5-altype/build/altype.conf" "$addon_dir/"
 
+# The Altype themes: selected only if you never picked an fcitx5 theme.
+"$REPO/tools/theme.sh"
+
 if pgrep -x fcitx5 >/dev/null 2>&1; then
-  echo "==> Reloading fcitx5"
-  if command -v fcitx5-remote >/dev/null 2>&1; then
+  # fcitx5-remote aborts with a core dump when there is no session bus
+  # (over SSH, in a container), so reload only when there is one.
+  if command -v fcitx5-remote >/dev/null 2>&1 &&
+     { [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ -S "${XDG_RUNTIME_DIR:-/nonexistent}/bus" ]; }; then
+    echo "==> Reloading fcitx5"
     fcitx5-remote -r || true
+  else
+    echo "Note: restart fcitx5 from your desktop session to load the module (fcitx5 -r)."
   fi
 else
   echo
   echo "Note: fcitx5 is not running yet."
-  echo "Enable fcitx5 in your desktop settings (see README.org -> Input method setup)."
+  echo "Enable fcitx5 in your desktop settings (see docs/input-method-setup.org)."
 fi
 
 cat <<'EOF'
@@ -86,5 +115,5 @@ Done. Next steps:
   1. Create ~/.config/altype/llm.yaml with your API provider and model (see example/llm.yaml).
   2. Run: altype check
   3. Test in the terminal: altype try "i cant sleep tonight" -p rewrite
-  4. Press Alt+/ (rewrite) or Alt+, (menu) in any app.
+  4. Press Alt+/ in any app to open the plugin menu.
 EOF

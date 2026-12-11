@@ -1,8 +1,9 @@
 name: Clean install
 
-# Runs the README's Quick start on fresh distros: install the packages it
-# lists, run `make install`, then test with a local plugin and the full test
-# suite (including fcitx5 end to end on a private D-Bus).
+# Runs the README's Quick start on bare distros that have only git and make:
+# `make install` must find and install every other dependency. Then test with
+# a local plugin and the full test suite (including fcitx5 end to end on a
+# private D-Bus).
 
 on:
   push:
@@ -21,43 +22,60 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Only git and make (to clone and run make), plus what the tests
+          # need: dbus for the fcitx5 tests.
+          - distro: debian
+            image: debian:stable
+            packages: >-
+              apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y
+              git make ca-certificates dbus
           - distro: ubuntu
             image: ubuntu:24.04
             packages: >-
               apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y
-              fcitx5 libfcitx5core-dev fcitx5-modules-dev libjson-c-dev libwayland-dev
-              cmake pkg-config git python3 build-essential curl ca-certificates dbus
+              git make ca-certificates dbus
           - distro: fedora
             image: fedora:latest
-            packages: >-
-              dnf install -y fcitx5 fcitx5-devel json-c-devel wayland-devel
-              cmake pkgconf git python3 gcc-c++ curl dbus-daemon
+            packages: dnf install -y git make dbus-daemon
           - distro: arch
             image: archlinux:latest
-            packages: >-
-              pacman -Syu --noconfirm fcitx5 json-c wayland cmake pkgconf git python
-              base-devel curl
+            packages: pacman -Syu --noconfirm git make
     name: ${{ matrix.distro }}
     container: ${{ matrix.image }}
     env:
       ALTYPE_CONFIG: /tmp/altype/config.yaml
       ALTYPE_SOCK: /tmp/altype/altype.sock
     steps:
-      - name: Install the README's packages
+      - name: Install git and make
         run: ${{ matrix.packages }}
 
       - uses: actions/checkout@v4
 
-      - name: Install uv and Rust
+      - name: Without a terminal, make install shows the commands and stops
         shell: bash
         run: |
-          curl -LsSf https://astral.sh/uv/install.sh | sh
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          if make install </dev/null > /tmp/no-tty.txt 2>&1; then
+            cat /tmp/no-tty.txt; echo "make install should have stopped"; exit 1
+          fi
+          cat /tmp/no-tty.txt
+          grep -q "To install them, I would run:" /tmp/no-tty.txt
+
+      - name: make install YES=1 installs the dependencies, then Altype
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: make install YES=1
+
+      - name: Put uv and Rust on PATH
+        shell: bash
+        run: |
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
-      - name: make install
-        run: make install
+      - name: A second make install finds nothing missing
+        shell: bash
+        run: |
+          make install </dev/null 2>&1 | tee /tmp/second.txt
+          ! grep -q "Missing build dependencies" /tmp/second.txt
 
       - name: The fcitx5 addon points at the built module
         shell: bash
@@ -74,7 +92,7 @@ jobs:
           altype serve &
           for _ in $(seq 50); do [ -S "$ALTYPE_SOCK" ] && break; sleep 0.1; done
           test -f "$ALTYPE_CONFIG"   # the daemon wrote the starter config
-          # The README's step 3: add a local plugin under plugins:.
+          # The README's step 2: add a local plugin under plugins:.
           sed -i 's/^  menu: {}$/&\n  upper:\n    title: UPPERCASE\n    pipe: "tr a-z A-Z"/' "$ALTYPE_CONFIG"
           grep -q UPPERCASE "$ALTYPE_CONFIG"
           altype check

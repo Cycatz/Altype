@@ -27,6 +27,30 @@ def show(view: dict) -> None:
         print(view["keys"])
 
 
+def find_row(view: dict, want: str) -> str | None:
+    """The id of the row `want` names: the number it shows, 0 or keep for
+    Keep yours, or its id. Says which rows there are if none matches."""
+    rows = view.get("rows", [])
+    if want in ("0", "keep"):
+        if any(r["id"] == "keep" for r in rows):
+            return "keep"
+    for r in rows:
+        if want and (r["label"] == want or r["id"] == want):
+            return r["id"]
+    shown = ", ".join(f"{r['label'] or '-'} ({r['id']})" for r in rows) or "none"
+    print(f"altype: no row {want!r} in this list. Rows (number and id): {shown}", file=sys.stderr)
+    return None
+
+
+def after_edit(request: dict, edit: dict) -> str:
+    """The text before the cursor after a front end applies `edit`."""
+    before = request.get("before", "")
+    if edit["mode"] == "selection":
+        return before + edit["text"]
+    # before: delete before the cursor; composing: clear it, then delete.
+    return before[: len(before) - edit["delete"]] + edit["text"]
+
+
 def show_sent(sent: list[dict]) -> None:
     """What would leave the machine, one block per request."""
     if not sent:
@@ -39,6 +63,11 @@ def show_sent(sent: list[dict]) -> None:
             for message in entry.get("messages", []):
                 print(f"-- {message['role']}")
                 print(message["content"])
+        elif entry.get("to") == "command":
+            print(f"== {n}. to the command of plugin {entry.get('plugin')}: {entry.get('command')}"
+                  f" (protocol {entry.get('protocol')})")
+            print("-- not run; altype cannot see where the command sends this")
+            print(entry.get("text", ""))
         else:
             print(f"== {n}. to {entry.get('to')}: {entry.get('url', '')}")
             print(entry.get("text", ""))
@@ -57,12 +86,15 @@ def main(argv: list[str] | None = None) -> int:
     p_reload = sub.add_parser("reload", help="reload config and key bindings in the running daemon and fcitx5")
     p_reload.add_argument("--socket", type=Path)
     p_try = sub.add_parser("try", help="open a list for some text and print it")
-    p_try.add_argument("text")
+    p_try.add_argument("text", help="the text before the cursor (use \\n in a shell $'...' string for lines)")
+    p_try.add_argument("--selection", default="", help="also selected text, as if you selected it")
+    p_try.add_argument("--composing", default="", help="also text still being composed, as in Rime")
     p_try.add_argument("-p", "--plugin", dest="plugin", default="", help="which plugin to run (default: the first under triggers:)")
     p_try.add_argument("--app", default="")
     p_try.add_argument("--title", default="")
     p_try.add_argument("--command", dest="window_command", default="", help="the window's command line, as for rules")
-    p_try.add_argument("--more", metavar="ROW", help="also press → on this row (an id, or keep)")
+    p_try.add_argument("--more", metavar="ROW", help="also press → on this row (its number, 0 or keep for Keep yours, or a row id)")
+    p_try.add_argument("--pick", metavar="ROW", help="pick this row (as for --more) and print the edit and the text after it")
     p_try.add_argument("--dry-run", action="store_true",
                        help="send nothing: print what would leave the machine, secrets masked")
     args = parser.parse_args(argv)
@@ -121,7 +153,9 @@ def main(argv: list[str] | None = None) -> int:
         from .core import UnknownPlugin
 
         try:
-            view = altype.open({"before": args.text, "app": args.app, "window": window}, args.plugin)
+            request = {"before": args.text, "selection": args.selection, "composing": args.composing,
+                       "app": args.app, "window": window}
+            view = altype.open(request, args.plugin)
         except UnknownPlugin as e:
             print(f"altype: {e}", file=sys.stderr)
             return 2
@@ -130,8 +164,22 @@ def main(argv: list[str] | None = None) -> int:
             show_sent(altype.sent(view["session"]))
             return 0
         if args.more:
-            view = wait_until_done(altype, altype.more(view["session"], args.more))
+            row = find_row(view, args.more)
+            if row is None:
+                return 2
+            view = wait_until_done(altype, altype.more(view["session"], row))
         show(view)
+        if args.pick:
+            row = find_row(view, args.pick)
+            if row is None:
+                return 2
+            res = altype.pick(view["session"], row)
+            if "edit" not in res:
+                print(f"altype: row {args.pick} cannot be picked", file=sys.stderr)
+                return 2
+            edit = res["edit"]
+            print(f"\npick {args.pick}: {edit['mode']}, delete {edit['delete']}, type {edit['text']!r}")
+            print(f"text after: {after_edit(request, edit)!r}")
         return 0
     finally:
         altype.shutdown()

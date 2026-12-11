@@ -52,7 +52,7 @@ def test_submit_rpc(server):
 
 def test_change_rpc_filters_menu(server):
     view = call("open", {"request": {"before": "hi"}, "plugin": "menu"}, path=server)
-    assert view["input"] == {"prompt": "Menu: ", "live": True}
+    assert view["input"] == {"prompt": "Altype Menu: ", "live": True}
     view = call("change", {"session": view["session"], "text": "pro"}, path=server)
     assert [r["text"] for r in view["rows"]] == ["Prompted"]
 

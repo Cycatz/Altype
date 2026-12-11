@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from .ai import AIRequest
     from .core import Altype
-    from .model import Candidate, Item, Verdict
+    from .model import Candidate, Item, Subject, Verdict
     from .session import PluginSession
 
 
@@ -86,6 +86,11 @@ class Plugin:
     def check(self) -> list[str]:
         """Problems in this plugin's settings, in words."""
         return []
+
+    def subject_text(self, subject: Subject) -> str:
+        """The text this plugin works on, quoted in the header: the
+        selection, else the sentence, unless the plugin picks other text."""
+        return subject.text
 
     def header(self, s: PluginSession) -> Any:
         """A short part for the header, after your text: a string (drawn in

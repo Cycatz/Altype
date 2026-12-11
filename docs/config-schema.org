@@ -5,8 +5,8 @@ defaults at the top level and per-window overrides under =rules:=.
 
 #+begin_src yaml
 triggers:
-  rewrite: [Alt+slash]
-  menu: [Alt+comma]
+  menu: [Alt+slash]
+  # rewrite: [Alt+period]
 
 keys:
   down: [Down, Tab]
@@ -60,7 +60,7 @@ rules:                  # per-window overrides (all matching rules apply in orde
 # BEGIN: generated config-sections
 | Section    | Required | Purpose                                                                                                                                              |
 |------------+----------+------------------------------------------------------------------------------------------------------------------------------------------------------|
-| =triggers= | no       | Maps plugin names to hotkey lists (for example =rewrite: [Alt+slash]=).                                                                              |
+| =triggers= | no       | Maps plugin names to hotkey lists (for example =menu: [Alt+slash]=).                                                                                 |
 | =keys=     | no       | Navigation keys inside the list (=down=, =up=, =pick=, =pick-label=, =keep=, =more=, =less=, =close=).                                               |
 | =ui=       | no       | List appearance: =labels= (=auto=, =override=, default =auto=), =hints= (=bottom=, =top=, =off=, default =bottom=), =max_chars= (int, default =76=). |
 | =privacy=  | no       | Global privacy defaults: =mask_secrets= (bool, default =true=), =never_send= (rule map).                                                             |
@@ -91,15 +91,15 @@ outcome keys:
 ** Outcome keys
 
 # BEGIN: generated rule-outcomes
-| Outcome key       | Type        | Effect                                                              |
-|-------------------+-------------+---------------------------------------------------------------------|
-| =never_send=      | bool        | Block external plugins and history recording in this window.        |
-| =mask_secrets=    | bool        | Override global secret masking for this window.                     |
-| =clipboard=       | bool        | Read copied text as the selection in this window.                   |
-| =split_lowercase= | bool        | Override sentence splitting after lowercase words.                  |
-| =abbreviations=   | list of str | Override abbreviations that do not end a sentence.                  |
-| =record=          | bool        | Override history recording in this window.                          |
-| =plugins=         | map         | Per-plugin setting overrides merged on top of each plugin's config. |
+| Outcome key       | Type        | Effect                                                                                                 |
+|-------------------+-------------+--------------------------------------------------------------------------------------------------------|
+| =never_send=      | bool        | Block external plugins and history recording in this window.                                           |
+| =mask_secrets=    | bool        | Override global secret masking for this window.                                                        |
+| =clipboard=       | bool        | Read copied text as the selection in this window.                                                      |
+| =split_lowercase= | bool        | Override sentence splitting after lowercase words.                                                     |
+| =abbreviations=   | list of str | Override abbreviations that do not end a sentence.                                                     |
+| =record=          | bool        | Override history recording in this window.                                                             |
+| =plugins=         | map         | Per-plugin overrides, deep-merged into each plugin's settings (for command plugins, only =settings:=). |
 # END: generated rule-outcomes
 
 #+begin_src yaml
@@ -127,6 +127,8 @@ rules:
   one field matches if any pattern matches (logical OR).
 - All matching rules apply in order; later rules override earlier ones.
 - =plugins.<name>= overrides are merged on top of that plugin's settings for
-  the session, so every plugin (including =command:=, =pipe:=, and =jsonrpc=)
-  gets per-window settings automatically.
+  the session (=settings:= deep-merges), so every plugin gets per-window
+  settings. For a command plugin (=command:= or =pipe:=), put them under
+  =settings:=: a rule cannot change how it runs (=command=, =timeout=,
+  =scope=...), and =altype check= reports it.
 - =altype check= validates every section, rule key, regex, and plugin config.

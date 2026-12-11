@@ -58,9 +58,10 @@ human these questions (group them into one short message):
    `GEMINI_API_KEY`, `ALTYPE_LLM_API_KEY`). Never write a raw API key into YAML,
    and never ask them to paste a raw key into chat if they can point to an
    existing key file or command.
-3. **Shortcuts (`triggers:`):** defaults are `Alt+/` for `rewrite` and `Alt+,`
-   for `menu`. Ask if either conflicts with apps they use (for example,
-   `Alt+/` in Emacs) or if they want direct keys for other plugins.
+3. **Shortcuts (`triggers:`):** the default is `Alt+/` for `menu` (which opens
+   every plugin). Ask if `Alt+/` conflicts with apps they use (for example,
+   `Alt+/` in Emacs) or if they want direct keys for favorite plugins (such as
+   `rewrite: [Alt+period]`).
 4. **Plugins:** defaults are `rewrite`, `translate`, `ask` (via `altype-llm`),
    and `menu`. Ask if they want to add `fix`, `shorten`, `polite`, `dictionary`
    (requires local StarDict `.ifo`/`.idx`/`.dict` files), shared instruction
@@ -129,6 +130,21 @@ fcitx5 -r
 
 If fcitx5 does not pick up keys in apps, run `fcitx5-diagnose` and fix the
 reported items before debugging Altype.
+
+**Theme.** `make install` copies the Altype fcitx5 themes (`altype-light`,
+`altype-dark`). It selects them only when `~/.config/fcitx5/conf/classicui.conf`
+has no `Theme=` line, which is the case on a fresh fcitx5 setup. If the human
+already uses another theme, it stays. Ask the human whether they want Altype's
+look; if yes, run:
+
+```sh
+make theme
+```
+
+It sets `Theme=altype-light`, `DarkTheme=altype-dark`, and
+`UseDarkTheme=True` (follow the desktop's dark mode), backs up the old file to
+`classicui.conf.altype-backup`, and reloads fcitx5. Do not edit other
+`classicui.conf` keys.
 
 ## 6. Write the config and verify
 

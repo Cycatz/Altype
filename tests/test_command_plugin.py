@@ -172,7 +172,7 @@ def test_check_reports_bad_command_config(make_altype):
     altype = make_altype({
         "plugins": {
             "missing": {"command": "./nope.sh"},
-            "badpipe": {"pipe": "cat", "protocol": "xml", "scope": "line", "timeout": 0},
+            "badpipe": {"pipe": "cat", "protocol": "xml", "scope": "paragraph", "timeout": 0},
             "both": {"command": "cat", "pipe": "cat"},
             "bad_rpc_pipe": {"pipe": "cat", "protocol": "jsonrpc"},
         },
@@ -466,3 +466,149 @@ def test_command_settings_deep_merge_and_unknown_key_check(tmp_path: Path, make_
     probs = "\n".join(bad.check())
     assert "unknown key 'timout'" in probs
     assert "did you mean timeout?" in probs
+
+
+FILL = (
+    f"#!{sys.executable}\n"
+    "import json, sys\n"
+    "req = json.load(sys.stdin)\n"
+    "text = req['text']\n"
+    "at = text.find('?')\n"
+    "print(json.dumps({'text': 'on', 'replace': [at, at + 1], 'display': 'waited on the'}), flush=True)\n"
+    "print(json.dumps({'text': 'x', 'replace': [0, 999]}), flush=True)\n"
+    "print(json.dumps({'text': 'x', 'replace': 'all'}), flush=True)\n"
+)
+
+
+def test_line_scope_and_replace_part_of_the_text(tmp_path: Path, make_altype):
+    make_script(tmp_path / "fill.py", FILL)
+    altype = make_altype({"plugins": {"fill": {"command": "./fill.py", "scope": "line"}}})
+    assert altype.check() == []
+    view = done(altype, altype.open({"before": "Hi. we waited ? the beach. "}, "fill"))
+    assert "waited on the" in texts(view)
+    assert any("outside the text" in t for t in texts(view))
+    assert any("two whole numbers" in t for t in texts(view))
+    pick = altype.pick(view["session"], row(view, "waited on the")["id"])
+    # Only "? the beach. " is deleted; the rest of the line stays.
+    assert pick["edit"] == {"mode": "before", "delete": 13, "text": "on the beach. "}
+
+
+def test_replace_refuses_text_with_a_masked_secret(tmp_path: Path, make_altype):
+    make_script(tmp_path / "fill.py", FILL)
+    altype = make_altype({"plugins": {"fill": {"command": "./fill.py", "scope": "line"}}})
+    token = "ghp_" + "Zq8RtY2mXw4LpN6vBc0JkH5gFd3SaQ7eUi9o"
+    view = done(altype, altype.open({"before": f"use {token} ? now"}, "fill"))
+    assert any("masked" in t for t in texts(view))
+    assert "waited on the" not in texts(view)
+
+
+def test_dry_run_does_not_run_commands(tmp_path: Path, make_altype):
+    from altype.core import Altype
+
+    marker = tmp_path / "ran"
+    make_script(tmp_path / "touch.py", f"#!{sys.executable}\nimport sys, pathlib\nsys.stdin.read()\npathlib.Path({str(marker)!r}).touch()\nprint('x')\n")
+    make_altype({"plugins": {"t": {"command": "./touch.py", "protocol": "lines"}}})
+    altype = Altype(tmp_path / "config.yaml", dry_run=True)
+    try:
+        view = done(altype, altype.open({"before": "secret plan"}, "t"))
+        sent = altype.sent(view["session"])
+    finally:
+        altype.shutdown()
+    assert not marker.exists()
+    assert any("dry run" in t for t in texts(view))
+    assert sent == [{"to": "command", "plugin": "t", "command": str(tmp_path / "touch.py"),
+                     "protocol": "lines", "text": "secret plan\n"}]
+
+
+def test_python_traceback_shows_the_exception_line(tmp_path: Path, make_altype):
+    make_script(tmp_path / "crash.py", f"#!{sys.executable}\nimport sys\nsys.stdin.read()\nprint('starting up', file=sys.stderr)\nraise ValueError('no network')\n")
+    altype = make_altype({"plugins": {"c": {"command": "./crash.py"}}})
+    view = done(altype, altype.open({"before": "hello"}, "c"))
+    assert "c: ValueError: no network" in texts(view)
+
+
+def test_window_fields_are_strings(tmp_path: Path, make_altype):
+    make_script(
+        tmp_path / "win.py",
+        f"#!{sys.executable}\nimport json, sys\nreq = json.load(sys.stdin)\nprint(json.dumps({{'info': req['window']['program'] + '|' + req['window']['title']}}))\n",
+    )
+    altype = make_altype({"plugins": {"w": {"command": "./win.py"}}})
+    view = done(altype, altype.open({"before": "hi", "app": "kate", "window": {"title": "notes.org", "program": "kate"}}, "w"))
+    assert "kate|notes.org" in texts(view)
+
+
+def test_timeout_stops_the_children_of_a_pipe(tmp_path: Path, make_altype):
+    pid_file = tmp_path / "child.pid"
+    altype = make_altype({"plugins": {"slow": {"pipe": f"cat >/dev/null; sleep 30 & echo $! > {pid_file}; wait", "timeout": 1}}})
+    view = done(altype, altype.open({"before": "hello"}, "slow"))
+    assert any("timed out" in t for t in texts(view))
+    child = int(pid_file.read_text())
+    end = time.monotonic() + 3
+    while time.monotonic() < end:
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.05)
+    else:
+        os.kill(child, 9)
+        raise AssertionError("the pipe's child still runs after the timeout")
+
+
+SHOW_SETTINGS = f"#!{sys.executable}\nimport json, sys\nprint(json.dumps({{'info': json.dumps(json.load(sys.stdin)['settings'], sort_keys=True)}}))\n"
+
+
+def test_settings_deep_merge_through_use_and_rules(tmp_path: Path, make_altype):
+    make_script(tmp_path / "show.py", SHOW_SETTINGS)
+    altype = make_altype({
+        "plugins": {
+            "base": {"command": "./show.py", "settings": {"tag": "t", "nested": {"a": 1, "b": 2}}},
+            "child": {"use": "base", "settings": {"nested": {"b": 3}}},
+        },
+        "rules": {
+            "kate": {"when": {"app": "kate"}, "plugins": {"child": {"settings": {"nested": {"c": 4}}}}},
+        },
+    })
+    assert altype.check() == []
+    view = done(altype, altype.open({"before": "hi"}, "child"))
+    assert '{"nested": {"a": 1, "b": 3}, "tag": "t"}' in texts(view)
+    view = done(altype, altype.open({"before": "hi", "app": "kate"}, "child"))
+    assert '{"nested": {"a": 1, "b": 3, "c": 4}, "tag": "t"}' in texts(view)
+
+
+def test_check_says_a_rule_cannot_change_how_a_command_runs(tmp_path: Path, make_altype):
+    make_script(tmp_path / "show.py", SHOW_SETTINGS)
+    altype = make_altype({
+        "plugins": {"p": {"command": "./show.py"}},
+        "rules": {"kate": {"when": {"app": "kate"}, "plugins": {"p": {"timeout": 1, "settings": {"x": 1}}}}},
+    })
+    assert altype.check() == ["config.yaml: rule kate: plugins.p.timeout: has no effect, a rule changes only a command plugin's settings:"]
+
+
+def test_a_pick_in_an_empty_field_types_at_the_cursor(make_altype):
+    altype = make_altype({"plugins": {"date": {"pipe": "echo today", "needs_text": False}}})
+    view = done(altype, altype.open({"before": ""}, "date"))
+    pick = altype.pick(view["session"], row(view, "today")["id"])
+    assert pick["edit"] == {"mode": "before", "delete": 0, "text": "today"}
+
+
+def test_header_quotes_the_text_of_the_plugins_scope(make_altype):
+    altype = make_altype({"plugins": {"w": {"pipe": "tr a-z A-Z", "scope": "word", "verb": "Shout"}}})
+    view = done(altype, altype.open({"before": "I am happy"}, "w"))
+    assert view["header"].startswith("Shout “happy”")
+
+
+def test_try_selection_composing_more_and_pick(tmp_path: Path, capsys):
+    import yaml
+    from altype.cli import main
+
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(yaml.safe_dump({"plugins": {"up": {"pipe": "tr a-z A-Z"}}}))
+    assert main(["--config", str(cfg), "try", "x", "-p", "up", "--selection", "one two", "--pick", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "pick 1: selection, delete 0, type 'ONE TWO'" in out
+    assert "text after: 'xONE TWO'" in out
+    assert main(["--config", str(cfg), "try", "Done. ", "-p", "up", "--composing", "abc", "--pick", "1"]) == 0
+    assert "text after: 'Done. ABC'" in capsys.readouterr().out
+    assert main(["--config", str(cfg), "try", "hi", "-p", "up", "--pick", "9"]) == 2
+    assert "no row '9'" in capsys.readouterr().err

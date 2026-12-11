@@ -79,7 +79,8 @@ Privacy controls apply across all command plugins and built-in plugins:
   masks secret-looking strings using a vendored copy of the gitleaks rules
   (unless =privacy.mask_secrets: false= or overridden in =rules:=).
 - Per-window overrides under =rules.<name>.plugins.<plugin>= are merged
-  into the plugin's =settings= for that session.
+  into the plugin's =settings= for that session (nested mappings merge key by
+  key).
 
 * Writing plugins
 
