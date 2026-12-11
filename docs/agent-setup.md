@@ -7,24 +7,25 @@ or system-wide changes.
 
 ## 1. Inspect the environment
 
-Run these read-only checks first:
+If you do not have the repository yet, clone it and work from its root:
+
+```sh
+git clone https://github.com/Cycatz/altype.git && cd altype
+```
+
+Then run these read-only checks:
 
 ```sh
 echo "session=$XDG_SESSION_TYPE desktop=$XDG_CURRENT_DESKTOP"
-which uv cmake pkg-config cargo fcitx5 fcitx5-diagnose
-cargo --version  # libwininfo needs Rust 1.85 or newer
-pkg-config --modversion Fcitx5Core json-c wayland-client wininfo 2>&1
+pgrep -a fcitx5; pgrep -a ibus-daemon
+./tools/deps.sh </dev/null
 ```
 
-Record what is missing:
-
-- Python runner: `uv` (needed to install the `altype` and `altype-llm` CLI tools).
-- Build dependencies for `fcitx5-altype`: a C++20 compiler, `cmake`,
-  `pkg-config`, fcitx5 development headers (`Fcitx5Core`), `json-c`,
-  `wayland-client`, and `libwininfo` (`https://github.com/Cycatz/wininfo`).
-  `make install` builds `libwininfo` into `~/.local` when it is missing; that
-  needs Rust 1.85 or newer (`cargo`, from rustup if the distro's is older).
-- Desktop input method: whether `fcitx5` is installed and running.
+`tools/deps.sh` is the first step of `make install`. Without a terminal it
+changes nothing: it lists the missing build dependencies and the exact
+commands that would install them (for Debian, Ubuntu, Fedora, or Arch), then
+exits with 1. It exits with 0 when nothing is missing. For any other distro,
+see `docs/manual-install.org`.
 
 If the desktop is **GNOME Wayland** or already uses **IBus**, stop and inform
 the human:
@@ -48,9 +49,11 @@ Confirm which option they want before continuing.
 Before installing packages or writing `~/.config/altype/config.yaml`, ask the
 human these questions (group them into one short message):
 
-1. **System packages:** if `fcitx5`, build headers, or `libwininfo` are
-   missing, confirm how they want them installed (distro package manager vs.
-   building `libwininfo` into `~/.local`). Never run `sudo` without asking.
+1. **System packages:** if `tools/deps.sh` listed commands, show them to the
+   human. Commands that start with `sudo` need their password, so ask them to
+   run those in their own terminal (or to run `make install` there, which asks
+   before running them). The `uv` and `rustup` installers need no `sudo`; run
+   them only after the human agrees. Never run `sudo` without asking.
 2. **LLM provider and credentials (`~/.config/altype/llm.yaml`):** which
    provider (`openai`, `anthropic`, `gemini`, or a custom `base_url`) and model
    they want, and where the API key should live (`api_key_file`,
@@ -81,35 +84,25 @@ human these questions (group them into one short message):
    - `history:`: records text, window titles, rows, and picks to
      `~/.local/state/altype/history/`. Keep off unless the human asks for it.
 
-## 3. Install the core and user service
+## 3. Install Altype
 
-From the repository root:
+Once `./tools/deps.sh </dev/null` exits with 0, run from the repository root:
 
 ```sh
-uv tool install --editable .
-mkdir -p ~/.config/systemd/user
-cp systemd/altype.service ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now altype
+make install
+```
+
+It builds `libwininfo` into `~/.local` if needed, installs the `altype`
+command with `uv tool`, installs and starts the `altype` systemd user service,
+builds the fcitx5 module, installs the Altype fcitx5 themes, and reloads
+fcitx5. On its first start, the service writes a starter
+`~/.config/altype/config.yaml` if none exists. Check it:
+
+```sh
 systemctl --user is-active altype
 ```
 
-On first start, `altype serve` creates a starter `~/.config/altype/config.yaml`
-if none exists.
-
-## 4. Build and register the fcitx5 module
-
-If `libwininfo` was installed to `~/.local`, include `~/.local/lib64/pkgconfig`
-(or `~/.local/lib/pkgconfig`) in `PKG_CONFIG_PATH`:
-
-```sh
-cmake -S fcitx5-altype -B fcitx5-altype/build
-cmake --build fcitx5-altype/build
-mkdir -p ~/.local/share/fcitx5/addon
-cp fcitx5-altype/build/altype.conf ~/.local/share/fcitx5/addon/
-```
-
-## 5. Configure fcitx5 (if not already active)
+## 4. Configure fcitx5 (if not already active)
 
 Only change fcitx5 session settings if `fcitx5` is not already working, and
 confirm with the human first:
@@ -122,7 +115,7 @@ confirm with the human first:
 - **X11:** set `GTK_IM_MODULE=fcitx`, `QT_IM_MODULE=fcitx`, and
   `XMODIFIERS=@im=fcitx` in the session environment, and start `fcitx5 -d`.
 
-Restart fcitx5 once the module is copied:
+`make install` reloads fcitx5. If it printed a note to restart it instead, run:
 
 ```sh
 fcitx5 -r
@@ -146,7 +139,7 @@ It sets `Theme=altype-light`, `DarkTheme=altype-dark`, and
 `classicui.conf.altype-backup`, and reloads fcitx5. Do not edit other
 `classicui.conf` keys.
 
-## 6. Write the config and verify
+## 5. Write the config and verify
 
 Use `example/config.yaml`, `example/llm.yaml`, and `example/dictionary.yaml` as
 templates, filling in only what the human chose in step 2.

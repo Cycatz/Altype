@@ -543,11 +543,20 @@ def test_timeout_stops_the_children_of_a_pipe(tmp_path: Path, make_altype):
     view = done(altype, altype.open({"before": "hello"}, "slow"))
     assert any("timed out" in t for t in texts(view))
     child = int(pid_file.read_text())
+
+    def running(pid: int) -> bool:
+        # A killed process stays a zombie (state Z) until its parent reaps it.
+        # In a container whose process 1 never reaps (such as `tail -f` in CI),
+        # that is forever, so a zombie counts as stopped.
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text()
+        except FileNotFoundError:
+            return False
+        return stat.rsplit(")", 1)[1].split()[0] != "Z"
+
     end = time.monotonic() + 3
     while time.monotonic() < end:
-        try:
-            os.kill(child, 0)
-        except ProcessLookupError:
+        if not running(child):
             break
         time.sleep(0.05)
     else:
