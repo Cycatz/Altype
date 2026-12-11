@@ -18,7 +18,11 @@ def show(view: dict) -> None:
         print(view["header"])
     if view.get("input"):
         print(view["input"].get("prompt", ""))
+    page = 0
     for row in view.get("rows", []):
+        if row.get("page", 0) != page:
+            page = row["page"]
+            print(f"-- page {page + 1} --")
         label = f"{row['label']}." if row["label"] else "  "
         comment = f"   {row['comment']}" if row["comment"] else ""
         print(f"{label:3} {row['text']}{comment}")
@@ -29,7 +33,8 @@ def show(view: dict) -> None:
 
 
 def find_row(view: dict, want: str) -> str | None:
-    """The id of the row `want` names: the number it shows, 0 or keep for
+    """The id of the row `want` names: the number it shows (on the first
+    page, as in a front end that just opened the list), 0 or keep for
     Keep yours, or its id. Says which rows there are if none matches."""
     rows = view.get("rows", [])
     if want in ("0", "keep"):

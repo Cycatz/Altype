@@ -34,6 +34,8 @@ DEFAULT_KEYS: dict[str, list[str]] = {
     "keep": ["0"],
     "more": ["Right"],
     "less": ["Left"],
+    "page-down": ["Page_Down"],
+    "page-up": ["Page_Up"],
     "close": ["Escape"],
 }
 SECTIONS = ("triggers", "keys", "ui", "privacy", "text", "history", "plugins", "rules")

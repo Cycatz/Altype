@@ -438,7 +438,15 @@ class Altype:
         lines) and "look": the same as styled segments, for front ends that
         draw bold and italic (see look.py)."""
         keys = self.config.keys
-        labels = iter(keys.get("pick-label", []))
+        label_keys = keys.get("pick-label", [])
+        labelled_count = 0
+
+        def next_label() -> str:
+            # Pages hold one row per label key, and the labels start again
+            # on each page, so every row you can pick gets one.
+            nonlocal labelled_count
+            labelled_count += 1
+            return label_keys[(labelled_count - 1) % len(label_keys)] if label_keys else ""
         keep_key = (keys.get("keep") or [""])[0]
         rows: list[dict[str, Any]] = []
 
@@ -476,7 +484,7 @@ class Altype:
                 lines = [[look.seg(item.display or item.text, "bold")]]
                 lines += [look.as_line(x) for x in (item.note, *item.lines) if x]
                 comment = [look.seg(x) for x in (" ".join(y for y in (TONE_ICON.get(item.tone, ""), item.tag) if y),) if x]
-                rows.append(self._row(item.id, next(labels, ""), lines, comment, expanded, "candidate", True, max_c))
+                rows.append(self._row(item.id, next_label(), lines, comment, expanded, "candidate", True, max_c))
             elif isinstance(item, Info):
                 lines = [[look.seg(item.title)]] + [look.as_line(x) for x in (item.note, *item.lines) if x]
                 rows.append(self._row(item.id, "", lines, [look.seg(item.tag)] if item.tag else [], expanded, "info", False, max_c))
@@ -484,10 +492,11 @@ class Altype:
                 lines = [[look.seg(item.title, "italic")]]
                 if item.note:
                     lines.append(look.as_line(item.note))
-                rows.append(self._row(item.id, next(labels, ""), lines, [], expanded, "action", True, max_c))
+                rows.append(self._row(item.id, next_label(), lines, [], expanded, "action", True, max_c))
             elif isinstance(item, Status):
                 rows.append(self._row(item.id, "", [[look.seg(item.title, "italic")]], [], expanded, "status", False, max_c))
 
+        self._set_pages(rows, len(label_keys))
         header = self._header(session)
         keys_line = self._keys_line(
             sum(1 for r in rows if r["label"] and r["id"] != "keep"),
@@ -586,6 +595,28 @@ class Altype:
         if out:
             out[-1] = look.seg(out[-1][0].rstrip(), out[-1][1])
         return out
+
+    @staticmethod
+    def _set_pages(rows: list[dict[str, Any]], per_page: int) -> None:
+        """Gives each row its "page". A page holds `per_page` labelled rows.
+        A row with no label (Keep yours, info, status) goes on the page of
+        the next labelled row, or of the last one when none follows."""
+        n = 0
+        for row in rows:
+            labelled = bool(row["label"]) and row["id"] != "keep"
+            row["page"] = n // per_page if labelled and per_page > 0 else None
+            n += labelled
+        following = None
+        for row in reversed(rows):
+            if row["page"] is None:
+                row["page"] = following
+            else:
+                following = row["page"]
+        last = 0
+        for row in rows:
+            if row["page"] is None:
+                row["page"] = last
+            last = row["page"]
 
     @staticmethod
     def _row(

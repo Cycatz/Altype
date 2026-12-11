@@ -62,7 +62,7 @@ rules:                  # per-window overrides (all matching rules apply in orde
 | Section    | Required | Purpose                                                                                                                                                    |
 |------------+----------+------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | =triggers= | no       | Maps plugin names to hotkey lists (for example =menu: [Alt+slash]=).                                                                                       |
-| =keys=     | no       | Navigation keys inside the list (=down=, =up=, =pick=, =pick-label=, =keep=, =more=, =less=, =close=).                                                     |
+| =keys=     | no       | Navigation keys inside the list (=down=, =up=, =pick=, =pick-label=, =keep=, =more=, =less=, =page-down=, =page-up=, =close=).                             |
 | =ui=       | no       | List appearance: =labels= (=auto=, =override=, default =auto=), =hints= (=bottom=, =top=, =off=, default =bottom=), =max_chars= (int, default =76=).       |
 | =privacy=  | no       | Global privacy defaults: =mask_secrets= (bool, default =true=), =never_send= (rule map).                                                                   |
 | =text=     | no       | Input text reading and sentence splitting (=split_lowercase=, =abbreviations=, =clipboard=).                                                               |

@@ -32,6 +32,10 @@ Altype runs as an fcitx5 module, not an input engine:
   Chewing, or Mozc), so Altype's shortcuts work beside any input method.
 - By default (=ui.labels: auto=), Altype inherits the active engine's
   candidate labels instead of overriding them.
+- A page of the list holds one row per =pick-label= key (9 by default), and
+  the labels start again on each page. =Page_Down= and =Page_Up= turn the
+  page, and =Down= on the last row goes on to the next one. The key hints
+  leave these keys out: in a long menu, typing to filter is quicker.
 - The active engine's own candidate list stays intact underneath when you
   close Altype's list.
 - Candidate list placement, text deletion, and text commits all use the

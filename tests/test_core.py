@@ -95,9 +95,16 @@ class Prompted(Plugin):
         s.add(Candidate(f"ans:{text}", target=Target("", "before", 0)))
 
 
+class Many(Plugin):
+    """More rows than there are label keys: two pages."""
+
+    def open(self, s):
+        s.add(*(Candidate(f"row {i}") for i in range(1, 13)))
+
+
 ALL = {
     "upper": Upper, "tagger": Tagger, "slow": Slow, "broken": Broken,
-    "watcher": Watcher, "menu": Menu, "prompted": Prompted,
+    "watcher": Watcher, "menu": Menu, "prompted": Prompted, "many": Many,
 }
 
 
@@ -369,3 +376,21 @@ def test_broken_dropin_plugin_is_reported(make_altype, tmp_path):
     problems = altype.check()
     assert any("plugins/bad.py: cannot load:" in p for p in problems)
     assert texts(done(altype, altype.open({"before": "hi"}))) == ["HI"]
+
+
+def test_rows_past_the_label_keys_go_on_the_next_page(make_altype):
+    altype = make_altype(config("many"), plugins=ALL)
+    v = done(altype, altype.open({"before": "hi"}, "many"))
+    rows = [r for r in v["rows"] if r["kind"] == "candidate"]
+    assert [r["label"] for r in rows] == [*"123456789", *"123"]
+    assert [r["page"] for r in rows] == [0] * 9 + [1] * 3
+    assert "Page" not in v["keys"]  # paging keys are not in the hints
+
+
+def test_rows_without_labels_join_the_page_of_the_next_labelled_row():
+    from altype.core import Altype
+
+    rows = [{"label": "", "id": "i"}, {"label": "1", "id": "a"}, {"label": "2", "id": "b"},
+            {"label": "1", "id": "c"}, {"label": "", "id": "s"}]
+    Altype._set_pages(rows, 2)
+    assert [r["page"] for r in rows] == [0, 0, 0, 1, 1]

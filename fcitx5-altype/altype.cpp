@@ -259,6 +259,7 @@ struct Row {
     std::string drawLabel; // how the label is drawn ("１ ")
     std::string kind; // keep, candidate, info, action, status
     bool pickable = false;
+    int page = 0; // the page it is on; -1: on every page (the key hints)
     fcitx::Text text;
     fcitx::Text comment;
 };
@@ -483,6 +484,8 @@ private:
             hide(ic, "esc");
         } else if (bindings_.has("down", key) || bindings_.has("up", key)) {
             move(ic, bindings_.has("down", key) ? 1 : -1);
+        } else if (bindings_.has("page-down", key) || bindings_.has("page-up", key)) {
+            turnPage(ic, bindings_.has("page-down", key) ? 1 : -1);
         } else if (bindings_.has("more", key) || bindings_.has("less", key)) {
             if (int idx = highlighted(ic); idx >= 0) {
                 json_object *params = sessionParams();
@@ -511,6 +514,8 @@ private:
             hide(ic, "esc");
         } else if (inputLive_ && (bindings_.has("down", key) || bindings_.has("up", key))) {
             move(ic, bindings_.has("down", key) ? 1 : -1);
+        } else if (inputLive_ && (bindings_.has("page-down", key) || bindings_.has("page-up", key))) {
+            turnPage(ic, bindings_.has("page-down", key) ? 1 : -1);
         } else if (inputLive_ && bindings_.has("pick", key)) {
             if (int idx = highlighted(ic); idx >= 0 && rows_[idx].pickable) {
                 pick(ic, idx);
@@ -624,9 +629,10 @@ private:
         }
         for (size_t i = 0; i < it->second.size() && i < bindings_.labels.size(); i++) {
             if (key.check(it->second[i])) {
-                for (size_t r = 0; r < rows_.size(); r++) {
+                // Labels start again on each page: look only at this one.
+                for (int r : shownRows_) {
                     if (rows_[r].label == bindings_.labels[i]) {
-                        return static_cast<int>(r);
+                        return r;
                     }
                 }
             }
@@ -638,30 +644,40 @@ private:
         return std::any_of(rows_.begin(), rows_.end(), [&](const Row &r) { return r.id == id; });
     }
 
+    // The highlighted row, as an index into rows_ (not into the page), or -1.
     int highlighted(fcitx::InputContext *ic) const {
         auto list = ic->inputPanel().candidateList();
         int idx = list ? list->cursorIndex() : -1;
-        return idx >= 0 && idx < static_cast<int>(rows_.size()) ? idx : -1;
+        return idx >= 0 && idx < static_cast<int>(shownRows_.size()) ? shownRows_[idx] : -1;
     }
 
-    // Moves the highlight, skipping rows you cannot pick.
+    // Moves the highlight to the next row you can pick, across pages, and
+    // around from the last row to the first.
     void move(fcitx::InputContext *ic, int step) {
-        auto list = ic->inputPanel().candidateList();
-        auto *movable = list ? list->toCursorMovable() : nullptr;
-        if (!movable) {
-            return;
-        }
-        for (size_t i = 0; i < rows_.size(); i++) {
-            step > 0 ? movable->nextCandidate() : movable->prevCandidate();
-            int idx = list->cursorIndex();
-            if (idx >= 0 && idx < static_cast<int>(rows_.size()) && rows_[idx].pickable) {
-                break;
+        const int n = static_cast<int>(rows_.size());
+        int at = highlighted(ic);
+        for (int i = 0; i < n; i++) {
+            at = ((at < 0 ? (step > 0 ? -1 : 0) : at) + step + n) % n;
+            if (rows_[at].pickable && rows_[at].page >= 0) {
+                highlightId_ = rows_[at].id;
+                showPage(ic);
+                return;
             }
         }
-        if (int idx = list->cursorIndex(); idx >= 0 && idx < static_cast<int>(rows_.size())) {
-            highlightId_ = rows_[idx].id;
+    }
+
+    // Shows the first row you can pick on the next (+1) or previous (-1)
+    // page. It stops at the first and the last page.
+    void turnPage(fcitx::InputContext *ic, int step) {
+        int at = highlighted(ic);
+        const int page = (at >= 0 ? rows_[at].page : 0) + step;
+        for (const auto &row : rows_) {
+            if (row.page == page && row.pickable) {
+                highlightId_ = row.id;
+                showPage(ic);
+                return;
+            }
         }
-        ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
     }
 
     // ---- reading the text ----
@@ -820,17 +836,44 @@ private:
 
     void setRows(fcitx::InputContext *ic, std::vector<Row> rows, fcitx::Text header, fcitx::Text footer) {
         rows_ = std::move(rows);
+        header_ = std::move(header);
+        footer_ = std::move(footer);
+        showPage(ic);
+    }
+
+    // Draws the page of the highlighted row (or of the first row you can
+    // pick), plus the rows that are on every page.
+    void showPage(fcitx::InputContext *ic) {
+        int target = -1;
+        for (size_t i = 0; i < rows_.size() && target < 0; i++) {
+            if (rows_[i].pickable && rows_[i].page >= 0 && !highlightId_.empty() && rows_[i].id == highlightId_) {
+                target = static_cast<int>(i);
+            }
+        }
+        for (size_t i = 0; i < rows_.size() && target < 0; i++) {
+            if (rows_[i].pickable && rows_[i].page >= 0) {
+                target = static_cast<int>(i);
+            }
+        }
+        const int page = target >= 0 ? rows_[target].page : 0;
+        shownRows_.clear();
+        for (size_t i = 0; i < rows_.size(); i++) {
+            if (rows_[i].page == page || rows_[i].page < 0) {
+                shownRows_.push_back(static_cast<int>(i));
+            }
+        }
         auto list = std::make_unique<fcitx::CommonCandidateList>();
         list->setLayoutHint(fcitx::CandidateLayoutHint::Vertical);
-        list->setPageSize(std::max<int>(1, rows_.size()));
+        list->setPageSize(std::max<int>(1, shownRows_.size()));
         // Selection keys only matter for drawing; onKey() handles labels.
         // By default (inheritLabels), keep the active IM's candidate labels
         // when it had a list open; fall back to Altype's own drawLabel.
         std::string keys;
         std::vector<std::string> labels;
         int imSlot = 0;
-        for (size_t i = 0; i < rows_.size(); i++) {
-            keys += (i ? " " : "") + std::string("F") + std::to_string(i + 1);
+        for (size_t s = 0; s < shownRows_.size(); s++) {
+            const size_t i = shownRows_[s];
+            keys += (s ? " " : "") + std::string("F") + std::to_string(s + 1);
             std::string lbl = rows_[i].drawLabel;
             if (bindings_.inheritLabels && savedList_ && rows_[i].pickable && rows_[i].kind != "keep" &&
                 !rows_[i].label.empty()) {
@@ -848,32 +891,27 @@ private:
         list->setLabels(labels);
         auto ref = ic->watch();
         int cursor = -1;
-        for (size_t i = 0; i < rows_.size(); i++) {
-            int idx = static_cast<int>(i);
-            list->append<RowWord>(rows_[i].text, rows_[i].comment, [this, ref, idx]() {
+        for (size_t s = 0; s < shownRows_.size(); s++) {
+            const int idx = shownRows_[s];
+            list->append<RowWord>(rows_[idx].text, rows_[idx].comment, [this, ref, idx]() {
                 if (auto *target = ref.get()) {
                     pick(target, idx);
                 }
             });
-            if (cursor < 0 && rows_[i].pickable && (highlightId_.empty() || rows_[i].id == highlightId_)) {
-                cursor = idx;
-            }
-        }
-        if (cursor < 0) { // the highlighted row is gone: the first you can pick
-            for (size_t i = 0; i < rows_.size() && cursor < 0; i++) {
-                cursor = rows_[i].pickable ? static_cast<int>(i) : -1;
+            if (idx == target) {
+                cursor = static_cast<int>(s);
             }
         }
         if (cursor >= 0) {
             list->setGlobalCursorIndex(cursor);
-            highlightId_ = rows_[cursor].id;
+            highlightId_ = rows_[target].id;
         } else {
             list->setGlobalCursorIndex(-1);
         }
         auto &panel = ic->inputPanel();
         panel.setCandidateList(std::move(list));
-        panel.setAuxUp(std::move(header));
-        panel.setAuxDown(std::move(footer));
+        panel.setAuxUp(header_);
+        panel.setAuxDown(footer_);
         ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
     }
 
@@ -893,6 +931,7 @@ private:
             row.label = str(r, "label");
             row.kind = str(r, "kind");
             row.pickable = boolean(r, "pickable");
+            row.page = integer(r, "page");
             json_object *look = get(r, "look");
             row.drawLabel = str(look, "label");
             row.text = styledLines(get(look, "lines"));
@@ -935,6 +974,7 @@ private:
             footer.id = "__keys__";
             footer.kind = "status";
             footer.pickable = false;
+            footer.page = -1; // the key hints show on every page
             footer.drawLabel = "   ";
             footer.text = std::move(keys);
             rows.push_back(std::move(footer));
@@ -1218,6 +1258,9 @@ private:
     int revision_ = 0;
     std::string highlightId_;
     std::vector<Row> rows_;
+    std::vector<int> shownRows_; // the rows_ on the page shown, in list order
+    fcitx::Text header_;
+    fcitx::Text footer_;
     std::shared_ptr<fcitx::CandidateList> savedList_;
     fcitx::Text savedAuxUp_;
     fcitx::Text savedPreedit_;

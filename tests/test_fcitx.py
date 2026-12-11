@@ -38,7 +38,8 @@ CAP_SURROUNDING = 1 << 6
 CAP_CLIENT_PANEL = 1 << 39
 ALT = 1 << 3
 KEYS = {"slash": 0x2F, "Return": 0xFF0D, "Escape": 0xFF1B, "BackSpace": 0xFF08,
-        "Down": 0xFF54, "Right": 0xFF53, "Left": 0xFF51,
+        "Down": 0xFF54, "Up": 0xFF52, "Right": 0xFF53, "Left": 0xFF51,
+        "Page_Down": 0xFF56, "Page_Up": 0xFF55,
         "0": 0x30, "1": 0x31, "2": 0x32, "a": 0x61, "h": 0x68, "i": 0x69, "o": 0x6F,
         "p": 0x70, "r": 0x72, "s": 0x73, "x": 0x78,
         "question": 0x3F, "F1": 0xFFBE, "F2": 0xFFBF, "F3": 0xFFC0, "F4": 0xFFC1}
@@ -351,3 +352,35 @@ def test_a_key_during_a_terminal_edit_comes_after_it(stack):
     seen = [m for m, _ in stack.signals] + [msg.header.fields[3] for msg in stack.queue]
     assert seen.count("ForwardKey") == 2
     assert "CommitString" in seen
+
+
+def test_rows_past_the_labels_page_with_page_keys_and_down(stack, tmp_path):
+    (tmp_path / "config.yaml").write_text("triggers:\n  many: [F4]\nplugins:\n  many: {}\n")
+    stack.reload_config()
+    stack.surrounding("hi")
+    assert stack.key("F4")
+    first = [f"row {i}" for i in range(1, 10)]
+    ui = stack.wait_rows(lambda u: texts(u)[:-1] == first)
+    assert [label.strip() for label, _ in ui["rows"][:-1]] == list("123456789")
+    assert "Page" not in texts(ui)[-1]  # the key hints, on every page
+
+    assert stack.key("Page_Down")
+    ui = stack.wait_rows(lambda u: texts(u)[:-1] == ["row 10", "row 11", "row 12"])
+    assert ui["index"] == 0
+    assert stack.key("Page_Down")  # the last page: it stays
+    assert stack.key("Page_Up")
+    ui = stack.wait_rows(lambda u: texts(u)[:-1] == first)
+
+    # Down on the last row of a page goes on to the next page.
+    for _ in range(9):
+        assert stack.key("Down")
+    ui = stack.wait_rows(lambda u: texts(u)[:-1] == ["row 10", "row 11", "row 12"])
+    assert stack.key("Up")
+    ui = stack.wait_rows(lambda u: texts(u)[:-1] == first and u["index"] == 8)
+
+    # A label picks the row with that label on the page shown.
+    assert stack.key("Page_Down")
+    stack.wait_rows(lambda u: texts(u)[:-1] == ["row 10", "row 11", "row 12"])
+    assert stack.key("2")
+    stack.collect(lambda c: any(m == "CommitString" for m, _ in c.edits()))
+    assert ("CommitString", ("row 11",)) in stack.edits()
