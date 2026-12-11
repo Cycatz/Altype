@@ -20,7 +20,7 @@ def show(view: dict) -> None:
         print(view["input"].get("prompt", ""))
     page = 0
     for row in view.get("rows", []):
-        if row.get("page", 0) != page:
+        if row.get("page", 0) > page:
             page = row["page"]
             print(f"-- page {page + 1} --")
         label = f"{row['label']}." if row["label"] else "  "

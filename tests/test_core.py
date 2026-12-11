@@ -394,3 +394,12 @@ def test_rows_without_labels_join_the_page_of_the_next_labelled_row():
             {"label": "1", "id": "c"}, {"label": "", "id": "s"}]
     Altype._set_pages(rows, 2)
     assert [r["page"] for r in rows] == [0, 0, 0, 1, 1]
+
+
+def test_status_rows_are_on_every_page():
+    from altype.core import Altype
+
+    rows = [{"label": "1", "id": "a", "kind": "candidate"}, {"label": "1", "id": "b", "kind": "candidate"},
+            {"label": "", "id": "s", "kind": "status"}]
+    Altype._set_pages(rows, 1)
+    assert [r["page"] for r in rows] == [0, 1, -1]

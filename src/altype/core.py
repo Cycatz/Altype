@@ -599,8 +599,10 @@ class Altype:
     @staticmethod
     def _set_pages(rows: list[dict[str, Any]], per_page: int) -> None:
         """Gives each row its "page". A page holds `per_page` labelled rows.
-        A row with no label (Keep yours, info, status) goes on the page of
-        the next labelled row, or of the last one when none follows."""
+        A status row (loading, a plugin error) is on every page (-1), so
+        it is never out of sight. Another row with no label (Keep yours,
+        info) goes on the page of the next labelled row, or of the last
+        one when none follows."""
         n = 0
         for row in rows:
             labelled = bool(row["label"]) and row["id"] != "keep"
@@ -617,6 +619,9 @@ class Altype:
             if row["page"] is None:
                 row["page"] = last
             last = row["page"]
+        for row in rows:
+            if row.get("kind") == "status":
+                row["page"] = -1
 
     @staticmethod
     def _row(
