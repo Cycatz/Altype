@@ -329,6 +329,18 @@ def _load_presets_from_file(path: Path) -> list[_PresetDef]:
     return [_PresetDef(name=name, raw=dict(data), source=src, source_dir=sdir)]
 
 
+def _source_key(pdef: _PresetDef) -> str:
+    """The file a definition came from, resolved, so two loads of one file match."""
+    try:
+        return str(Path(pdef.source).expanduser().resolve()) if pdef.source != "config.yaml" else pdef.source
+    except OSError:
+        return pdef.source
+
+
+def _same_source(a: _PresetDef, b: _PresetDef) -> bool:
+    return a.name == b.name and _source_key(a) == _source_key(b)
+
+
 def _is_file_ref(ref: str) -> bool:
     return "/" in ref or ref.startswith("~") or ref.endswith((".yaml", ".yml", ".md"))
 
@@ -389,10 +401,16 @@ class PresetRegistry:
             self._defs[pdef.name] = pdef
         self._all.setdefault(pdef.name, []).append(pdef)
 
+    def _index(self, pdef: _PresetDef) -> int | None:
+        """Where `pdef` is among the definitions of its name, matched by
+        name and file (a file reference loads its own copy), or None."""
+        defs = self._all.get(pdef.name, [])
+        return next((i for i, d in enumerate(defs) if _same_source(d, pdef)), None)
+
     def _shadowed(self, pdef: _PresetDef) -> _PresetDef | None:
         """The next lower-priority definition with the same name, if any."""
         defs = self._all.get(pdef.name, [])
-        idx = next((i for i, d in enumerate(defs) if d is pdef), None)
+        idx = self._index(pdef)
         return defs[idx + 1] if idx is not None and idx + 1 < len(defs) else None
 
     def _load_source(self, src: Path) -> None:
@@ -429,7 +447,7 @@ class PresetRegistry:
             if child is not None and ref == child.name:
                 # `rewrite: {parents: [rewrite]}` extends the rewrite it shadows.
                 pdef = self._shadowed(child)
-                if pdef is None and not any(d is child for d in self._all.get(ref, [])):
+                if pdef is None and self._index(child) is None:
                     # The child came from a file reference, outside the
                     # registry: its parent is the registry's preset.
                     pdef = self.find(ref)
@@ -443,10 +461,7 @@ class PresetRegistry:
                 if child is not None:
                     raise PresetError(f"preset {child.name!r}: unknown parent {ref!r}")
                 return
-            if _is_file_ref(ref):
-                key = str(Path(ref).expanduser().resolve())
-            else:
-                key = f"{pdef.name}@{pdef.source}"
+            key = f"{pdef.name}@{_source_key(pdef)}"
             if key in visited:
                 return
             if key in visiting:
@@ -544,19 +559,20 @@ def resolve_effective(
     names = resolve_preset_names(req_settings, cli_preset)
     primary_name = names[-1]
 
+    # Your own prompt (`settings.system`, `--prompt`, `--prompt-file`) lets
+    # an unknown name stand as the title. A `system:` at the top of
+    # config.yaml does not count: every preset adds its prompt in front of it.
+    own_prompt = bool(req_settings.get("system") or cli_prompt or cli_prompt_file)
     unknown = [n for n in names if registry.find(n) is None and not _is_file_ref(n)]
-    if unknown and len(unknown) < len(names):
+    if unknown and len(unknown) < len(names) and not own_prompt:
         # `preset: [fix, typo]`: the known names would hide the typo.
         raise PresetError(f"unknown preset {unknown[0]!r}")
     chain = registry.collect_chain(names)
     known = bool(chain)
     if not known:
-        # An unknown name is fine with your own prompt (`settings.system`,
-        # `--prompt`, `--prompt-file`): it names that prompt. Without one, it
-        # is a typo, and running the rewrite prompt under it would hide that.
-        # A `system:` at the top of config.yaml does not count: every preset
-        # adds its own prompt in front of that one.
-        if not (req_settings.get("system") or cli_prompt or cli_prompt_file):
+        # Without your own prompt, an unknown name is a typo, and running the
+        # rewrite prompt under it would hide that.
+        if not own_prompt:
             known_names = ", ".join(i.name for i in registry.list_presets())
             raise PresetError(f"unknown preset {primary_name!r} (known: {known_names})")
         chain = registry.collect_chain(["rewrite"])

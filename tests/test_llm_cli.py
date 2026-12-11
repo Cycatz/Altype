@@ -568,3 +568,32 @@ def test_follow_up_reply_wraps_even_with_explain_on():
     long = "word " * 60
     lines = llm_cli.run_details("q", {"text": long}, None, {"follow_up": True, "explain": True})
     assert lines and " ".join(lines) == long.strip()
+
+
+def test_unknown_name_in_a_list_is_fine_with_your_own_prompt():
+    name, state = presets.resolve_effective({}, {"preset": ["fix", "mynotes"], "system": "You tidy notes."})
+    assert state["system"] == "You tidy notes."
+
+
+def test_prompted_turn_without_apply_after_never_replaces_your_text(monkeypatch):
+    reqs = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+         "params": {"settings": {"model": "m", "preset": "ask", "input": "prompt", "apply": "replace"}}},
+        {"jsonrpc": "2.0", "id": 2, "method": "altype/open", "params": {"session": "4", "text": "Dear Bob,"}},
+        {"jsonrpc": "2.0", "id": 3, "method": "altype/submit", "params": {"session": "4", "text": "a greeting?"}},
+        {"jsonrpc": "2.0", "method": "shutdown"},
+    ]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\n".join(json.dumps(r) for r in reqs) + "\n"))
+    buf = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", buf)
+    assert llm_cli.main([], transport=lambda s, m, t: json.dumps({"reply": "Hope you are well."})) == 0
+    rows = [json.loads(x)["params"]["row"] for x in buf.getvalue().splitlines() if '"altype/row"' in x]
+    assert rows[0]["apply"] == "insert"
+
+
+def test_file_ref_also_in_preset_paths_applies_once(tmp_path: Path):
+    mine = tmp_path / "mine.yaml"
+    mine.write_text("presets:\n  rewrite:\n    parents: [rewrite]\n    system: {append: Mine.}\n")
+    _name, state = presets.resolve_effective({"preset_paths": [str(mine)]}, {"preset": str(mine)}, base_dir=tmp_path)
+    assert state["system"].count("Mine.") == 1
+    assert state["system"].startswith("You help")

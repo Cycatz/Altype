@@ -553,11 +553,13 @@ def serve_jsonrpc(args: argparse.Namespace, base_ai: dict[str, Any], transport: 
             sessions.pop(next(iter(sessions)))
 
     def _run_turn(sid: str, ctx: dict[str, Any], text: str, req_doc: dict[str, Any]) -> list[dict[str, Any]]:
-        # A prompted turn with an empty field types the answer at the cursor.
-        # With text there (`input: prompt`), keep the preset's apply mode, so
-        # `apply: after` still puts a space between your text and the answer.
+        # A prompted turn answers a question you typed, not your text, so the
+        # answer never replaces your text: it goes in at the cursor. Only
+        # `apply: after` with text there (`input: prompt`) keeps its mode,
+        # for the space between your text and the answer.
         has_text = bool(str(ctx["req"].get("text") or "").strip())
-        apply_override = "insert" if ctx.get("prompted") and not has_text else ""
+        keep_after = has_text and str(ctx["state"].get("apply") or "replace") == "after"
+        apply_override = "insert" if ctx.get("prompted") and not keep_after else ""
         rows = run_request(
             {**req_doc, "text": text, "settings": ctx["settings"]},
             args.preset,
