@@ -50,6 +50,26 @@ def installed_plugins() -> dict[str, type[Plugin]]:
     return found
 
 
+def _load_plugin_file(path: Path, label: str) -> tuple[dict[str, type[Plugin]], list[str]]:
+    """Load Plugin subclasses defined directly in a single .py file."""
+    if not path.is_file():
+        return {}, [f"{label}: file not found"]
+    spec = importlib.util.spec_from_file_location(f"altype_local_{path.stem}_{abs(hash(str(path.resolve())))}", path)
+    if spec is None or spec.loader is None:
+        return {}, [f"{label}: cannot load"]
+    mod = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(mod)
+    except Exception as e:
+        log.exception("cannot load %s", path)
+        return {}, [f"{label}: cannot load: {e}"]
+    found: dict[str, type[Plugin]] = {}
+    for obj in vars(mod).values():
+        if isinstance(obj, type) and issubclass(obj, Plugin) and obj is not Plugin and obj.__module__ == mod.__name__:
+            found[obj.name or path.stem] = obj
+    return found, []
+
+
 def local_plugins(folder: Path) -> tuple[dict[str, type[Plugin]], list[str]]:
     """Loads drop-in .py files from `<config dir>/plugins/`. Each file can
     define one or more Plugin subclasses; a class with no `name` uses the
@@ -61,19 +81,9 @@ def local_plugins(folder: Path) -> tuple[dict[str, type[Plugin]], list[str]]:
     for path in sorted(folder.glob("*.py")):
         if path.name.startswith("_"):
             continue
-        spec = importlib.util.spec_from_file_location(f"altype_local_{path.stem}", path)
-        if spec is None or spec.loader is None:
-            continue
-        mod = importlib.util.module_from_spec(spec)
-        try:
-            spec.loader.exec_module(mod)
-        except Exception as e:
-            log.exception("cannot load %s", path)
-            problems.append(f"plugins/{path.name}: cannot load: {e}")
-            continue
-        for obj in vars(mod).values():
-            if isinstance(obj, type) and issubclass(obj, Plugin) and obj is not Plugin and obj.__module__ == mod.__name__:
-                found[obj.name or path.stem] = obj
+        loaded, errs = _load_plugin_file(path, f"plugins/{path.name}")
+        found.update(loaded)
+        problems.extend(errs)
     return found, problems
 
 
@@ -98,6 +108,7 @@ class Altype:
         self._local_stamp: tuple[Any, ...] | None = None
         self._local_classes: dict[str, type[Plugin]] = {}
         self._local_problems: list[str] = []
+        self._py_cache: dict[Path, tuple[tuple[Any, ...], dict[str, type[Plugin]], list[str]]] = {}
         self._transport = transport or default_transport
         self._dry_run = dry_run
         self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="altype")
@@ -119,7 +130,12 @@ class Altype:
         return [p for p in sorted(folder.glob("*.py")) if not p.name.startswith("_")]
 
     def _files(self) -> list[Path]:
-        return [self._config_path, *(e.path for e in self.config.plugins if e.path), *self._local_files()]
+        return [
+            self._config_path,
+            *(e.path for e in self.config.plugins if e.path),
+            *(e.py_path for e in self.config.plugins if e.py_path),
+            *self._local_files(),
+        ]
 
     @staticmethod
     def _stamp_of(files: list[Path]) -> tuple[Any, ...]:
@@ -173,6 +189,21 @@ class Altype:
                 where = entry.path.name if entry.path else self.config.path.name
                 if "command" in entry.settings or "pipe" in entry.settings:
                     cls = CommandPlugin
+                elif entry.py_path is not None:
+                    py_stamp = self._stamp_of([entry.py_path])
+                    cached = self._py_cache.get(entry.py_path)
+                    if force or cached is None or cached[0] != py_stamp:
+                        loaded, errs = _load_plugin_file(entry.py_path, f"{where}: {entry.name}: {entry.py_path.name}")
+                        cached = (py_stamp, loaded, errs)
+                        self._py_cache[entry.py_path] = cached
+                    _, py_classes, py_errs = cached
+                    if py_errs:
+                        problems.extend(py_errs)
+                        continue
+                    cls = py_classes.get(entry.name) or (next(iter(py_classes.values())) if py_classes else None)
+                    if cls is None:
+                        problems.append(f"{where}: {entry.name}: {entry.py_path.name} defines no Plugin subclass")
+                        continue
                 else:
                     lookup = entry.base or entry.name
                     cls = classes.get(lookup)
@@ -450,7 +481,10 @@ class Altype:
                 lines = [[look.seg(item.title)]] + [look.as_line(x) for x in (item.note, *item.lines) if x]
                 rows.append(self._row(item.id, "", lines, [look.seg(item.tag)] if item.tag else [], expanded, "info", False, max_c))
             elif isinstance(item, Action):
-                rows.append(self._row(item.id, next(labels, ""), [[look.seg(item.title, "italic")]], [], expanded, "action", True, max_c))
+                lines = [[look.seg(item.title, "italic")]]
+                if item.note:
+                    lines.append(look.as_line(item.note))
+                rows.append(self._row(item.id, next(labels, ""), lines, [], expanded, "action", True, max_c))
             elif isinstance(item, Status):
                 rows.append(self._row(item.id, "", [[look.seg(item.title, "italic")]], [], expanded, "status", False, max_c))
 

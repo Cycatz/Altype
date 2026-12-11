@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import rules, secrets
-from .model import Candidate, Info, Item, Subject, Target, Verdict
+from .model import Action, Candidate, Info, Item, Status, Subject, Target, Verdict
 from .plugin import Plugin
 from .session import PluginSession
 
@@ -38,9 +38,10 @@ log = logging.getLogger("altype")
 VERSION = 1
 PROTOCOLS = ("jsonl", "text", "lines", "jsonrpc")
 SCOPES = ("auto", "sentence", "line", "word", "selection")
+APPLIES = ("replace", "after", "insert")
 RESERVED = frozenset({
-    "command", "args", "env", "pipe", "protocol", "scope",
-    "title", "verb", "status", "timeout", "needs_text", "judges", "when", "settings",
+    "command", "args", "env", "pipe", "protocol", "scope", "apply",
+    "title", "description", "verb", "status", "timeout", "needs_text", "judges", "when", "settings",
 })
 
 
@@ -84,7 +85,8 @@ class _JsonRpcClient:
         self._lock = threading.Lock()
         self._ids = itertools.count(1)
         self._pending: dict[int, _Pending] = {}
-        self._sessions: dict[str, Callable[[dict[str, Any]], None]] = {}
+        self._sessions: dict[str, Callable[[str, dict[str, Any]], None]] = {}
+        self._session_calls: dict[str, int] = {}
         self._reader: threading.Thread | None = None
         self._err_lines: list[str] = []
 
@@ -109,12 +111,21 @@ class _JsonRpcClient:
     def alive(self) -> bool:
         return self._proc is not None and self._proc.poll() is None
 
-    def register_session(self, session_id: str, on_row: Callable[[dict[str, Any]], None]) -> None:
+    def register_session(self, session_id: str, on_event: Callable[[str, dict[str, Any]], None]) -> None:
+        # Calls for one session can overlap (a follow-up picked while another
+        # call is still running), so count them: the callback stays until the
+        # last call ends, or rows for the later call would go nowhere.
         with self._lock:
-            self._sessions[session_id] = on_row
+            self._sessions[session_id] = on_event
+            self._session_calls[session_id] = self._session_calls.get(session_id, 0) + 1
 
     def unregister_session(self, session_id: str) -> None:
         with self._lock:
+            left = self._session_calls.get(session_id, 0) - 1
+            if left > 0:
+                self._session_calls[session_id] = left
+                return
+            self._session_calls.pop(session_id, None)
             self._sessions.pop(session_id, None)
 
     def _send(self, msg: dict[str, Any]) -> None:
@@ -194,15 +205,15 @@ class _JsonRpcClient:
                         else:
                             waiter.result = msg.get("result")
                         waiter.event.set()
-                elif msg.get("method") == "altype/row":
+                elif msg.get("method") in ("altype/row", "altype/input", "altype/clear"):
+                    method = str(msg["method"])
                     params = msg.get("params") or {}
                     sid = str(params.get("session") or "")
-                    row = params.get("row")
-                    if sid and isinstance(row, dict):
+                    if sid and isinstance(params, dict):
                         with self._lock:
                             cb = self._sessions.get(sid)
                         if cb is not None:
-                            cb(row)
+                            cb(method, params)
         finally:
             err_msg = self._err_lines[0] if self._err_lines else "server closed connection"
             with self._lock:
@@ -250,7 +261,9 @@ class CommandPlugin(Plugin):
     def __init__(self, settings: dict[str, Any], folder: Path | None = None) -> None:
         super().__init__(settings, folder)
         self.title = str(settings.get("title") or "")
+        self.description = str(settings.get("description") or "")
         self.verb = str(settings.get("verb") or "")
+        self.apply = str(settings.get("apply") or "replace")
         self.needs_text = bool(settings.get("needs_text", True))
         self.judges = bool(settings.get("judges", False))
         self._rpc: _JsonRpcClient | None = None
@@ -351,6 +364,11 @@ class CommandPlugin(Plugin):
         scope = self._scope()
         if scope not in SCOPES:
             problems.append(f"{self.name}: scope: must be one of {', '.join(SCOPES)} (got {scope!r})")
+        apply_mode = str(self.settings.get("apply") or "replace")
+        if apply_mode not in APPLIES:
+            problems.append(f"{self.name}: apply: must be one of {', '.join(APPLIES)} (got {apply_mode!r})")
+        if "description" in self.settings and not isinstance(self.settings["description"], str):
+            problems.append(f"{self.name}: description: must be a string")
         if self._timeout() <= 0:
             problems.append(f"{self.name}: timeout: must be a positive number")
         return problems
@@ -374,8 +392,12 @@ class CommandPlugin(Plugin):
             caps = client.start({"v": VERSION, "name": self.name, "settings": self._extra_settings()}, timeout=timeout)
             if not self.title and caps.get("title"):
                 self.title = str(caps["title"])
+            if not self.description and caps.get("description"):
+                self.description = str(caps["description"])
             if not self.verb and caps.get("verb"):
                 self.verb = str(caps["verb"])
+            if "apply" not in self.settings and caps.get("apply") in APPLIES:
+                self.apply = str(caps["apply"])
             if "needs_text" not in self.settings and "needs_text" in caps:
                 self.needs_text = bool(caps["needs_text"])
             if "judges" not in self.settings and "judges" in caps:
@@ -397,6 +419,11 @@ class CommandPlugin(Plugin):
 
     # -- session hooks -------------------------------------------------------
 
+    def _status(self) -> str | None:
+        if "status" in self.settings:
+            return str(self.settings.get("status") or "") or None
+        return f"{self.title or self.name}..."
+
     def open(self, s: PluginSession) -> None:
         if blocked := s.config.never_send(s.place):
             s.add(Info(f"{self.name}: not sent (never_send rule {blocked!r} matches here)"))
@@ -404,14 +431,34 @@ class CommandPlugin(Plugin):
         if s.ai.dry_run:
             self._dry_run(s)
             return
-        if "status" in self.settings:
-            status = str(self.settings.get("status") or "") or None
-        else:
-            status = f"{self.title or self.name}..."
+        status = self._status()
         if self._protocol() == "jsonrpc":
             s.spawn(self._run_rpc, status=status)
         else:
             s.spawn(self._run, status=status)
+
+    def submit(self, s: PluginSession, text: str) -> None:
+        if self._protocol() != "jsonrpc" or s.ai.dry_run:
+            return
+        if blocked := s.config.never_send(s.place):
+            s.add(Info(f"{self.name}: not sent (never_send rule {blocked!r} matches here)"))
+            return
+        s.spawn(self._run_rpc_submit, text, status=self._status())
+
+    def action(self, s: PluginSession, item: Item) -> None:
+        if self._protocol() != "jsonrpc" or s.ai.dry_run or not isinstance(item, Action):
+            return
+        if blocked := s.config.never_send(s.place):
+            s.add(Info(f"{self.name}: not sent (never_send rule {blocked!r} matches here)"))
+            return
+        s.spawn(self._run_rpc_action, item, status=self._status())
+
+    def closed(self, s: PluginSession, how: str) -> None:
+        if self._protocol() != "jsonrpc":
+            return
+        sid = self._session_tokens.pop(id(s), None)
+        if sid and self._rpc is not None and self._rpc.alive():
+            self._rpc.notify("altype/close", {"session": sid, "how": how})
 
     def _dry_run(self, s: PluginSession) -> None:
         """--dry-run: run nothing, keep what the command would get. Altype
@@ -500,6 +547,24 @@ class CommandPlugin(Plugin):
             return (str(doc["text"]) + "\n").encode("utf-8")
         return (json.dumps(doc, ensure_ascii=False) + "\n").encode("utf-8")
 
+    def _apply_target(self, s: PluginSession, apply_mode: str, raw_scope: str) -> Target | str:
+        if apply_mode == "insert":
+            return Target("", "before", 0)
+        if apply_mode == "after":
+            sel = s.subject.selection
+            if sel is not None and sel.mode == "selection":
+                gap = "" if not sel.text or sel.text[-1].isspace() else " "
+                return Target(sel.text, "selection", 0, prefix=sel.text + gap)
+            composing = s.request.composing
+            before = s.request.before + composing
+            gap = "" if not before or before[-1].isspace() else " "
+            if composing:
+                # Commit the composing text first, so the answer lands after
+                # it. Typed at the cursor, it would land before the preedit.
+                return Target("", "composing", 0, prefix=composing + gap)
+            return Target("", "before", 0, prefix=gap)
+        return self._target_name(raw_scope if raw_scope in SCOPES else self._scope())
+
     def _emit_obj(self, s: PluginSession, obj: dict[str, Any]) -> bool:
         if "verdict" in obj and isinstance(obj["verdict"], dict):
             v = obj["verdict"]
@@ -507,6 +572,15 @@ class CommandPlugin(Plugin):
             if ok is not None:
                 ok = bool(ok)
             s.set_verdict(Verdict(ok=ok, comment=str(v.get("comment") or v.get("summary") or "")))
+            return True
+        if "action" in obj:
+            s.add(Action(
+                title=str(obj.get("title") or obj["action"]),
+                action=str(obj["action"]),
+                note=str(obj.get("note") or ""),
+                group=str(obj.get("group") or "action"),
+                data=dict(obj["data"]) if isinstance(obj.get("data"), dict) else {},
+            ))
             return True
         if "info" in obj:
             lines = [str(x) for x in obj.get("lines") or []]
@@ -527,8 +601,10 @@ class CommandPlugin(Plugin):
                     return False
                 target = part
             else:
+                raw_apply = str(obj.get("apply") or self.apply)
+                apply_mode = raw_apply if raw_apply in APPLIES else self.apply
                 raw_scope = str(obj.get("scope") or self._scope())
-                target = self._target_name(raw_scope if raw_scope in SCOPES else self._scope())
+                target = self._apply_target(s, apply_mode, raw_scope)
             lines = [str(x) for x in obj.get("lines") or []]
             s.add(Candidate(
                 text=str(obj["text"]),
@@ -572,37 +648,94 @@ class CommandPlugin(Plugin):
                 s.add(Info(f"{self.name}: invalid JSON: {e.msg}"))
                 return False
             return self._emit_obj(s, obj) if isinstance(obj, dict) else False
-        s.add(Candidate(text=stripped, target=self._target_name(), tag=self.name))
+        s.add(Candidate(text=stripped, target=self._apply_target(s, self.apply, self._scope()), tag=self.name))
         return True
 
-    def _run_rpc(self, s: PluginSession) -> None:
+    def _clear_rows(self, s: PluginSession) -> None:
+        s.remove(*[i for i in s.items if i.plugin == self.name and not isinstance(i, Status)])
+
+    def _handle_rpc_event(self, s: PluginSession, method: str, params: dict[str, Any]) -> None:
+        if method == "altype/row":
+            row = params.get("row")
+            if isinstance(row, dict):
+                self._emit_obj(s, row)
+        elif method == "altype/input":
+            prompt = params.get("prompt")
+            s.set_input(None if prompt is None else str(prompt), live=bool(params.get("live", False)))
+        elif method == "altype/clear":
+            self._clear_rows(s)
+
+    def _apply_rpc_result(self, s: PluginSession, res: Any) -> None:
+        if not isinstance(res, dict):
+            return
+        if res.get("clear"):
+            self._clear_rows(s)
+        if isinstance(res.get("rows"), list):
+            for row in res["rows"]:
+                if isinstance(row, dict):
+                    self._emit_obj(s, row)
+        if "input" in res:
+            inp = res["input"]
+            if inp is None:
+                s.set_input(None)
+            elif isinstance(inp, dict):
+                prompt = inp.get("prompt")
+                s.set_input(None if prompt is None else str(prompt), live=bool(inp.get("live", False)))
+            elif isinstance(inp, str):
+                s.set_input(inp)
+
+    def _call_rpc(self, s: PluginSession, method: str, params: dict[str, Any]) -> None:
         try:
             client = self._ensure_rpc()
         except Exception as e:
             s.add(Info(f"{self.name}: {e}"))
             return
-        sid = str(next(self._rpc_sessions))
-        self._session_tokens[id(s)] = sid
-        params = {"session": sid, **self._request_doc(s)}
+        sid = str(params["session"])
         timeout = self._timeout() if self._timeout() > 0 else 15.0
-        client.register_session(sid, lambda row: self._emit_obj(s, row))
+        client.register_session(sid, lambda m, p: self._handle_rpc_event(s, m, p))
         try:
             res = client.request(
-                "altype/open",
+                method,
                 params,
                 timeout=timeout,
                 cancel_check=lambda: s.closed,
                 on_cancel=lambda: client.notify("altype/cancel", {"session": sid}),
             )
-            if isinstance(res, dict) and isinstance(res.get("rows"), list):
-                for row in res["rows"]:
-                    if isinstance(row, dict):
-                        self._emit_obj(s, row)
+            self._apply_rpc_result(s, res)
         except Exception as e:
             if not s.closed:
                 s.add(Info(f"{self.name}: {e}"))
         finally:
             client.unregister_session(sid)
+
+    def _run_rpc(self, s: PluginSession) -> None:
+        sid = str(next(self._rpc_sessions))
+        self._session_tokens[id(s)] = sid
+        self._call_rpc(s, "altype/open", {"session": sid, **self._request_doc(s)})
+
+    def _run_rpc_submit(self, s: PluginSession, text: str) -> None:
+        sid = self._session_tokens.get(id(s))
+        if sid is None:
+            sid = str(next(self._rpc_sessions))
+            self._session_tokens[id(s)] = sid
+        patterns = s.subject.settings.mask_secrets
+        self._call_rpc(s, "altype/submit", {
+            "session": sid,
+            "text": secrets.mask(text, patterns=patterns),
+            "settings": self._extra_settings(s.settings),
+        })
+
+    def _run_rpc_action(self, s: PluginSession, item: Action) -> None:
+        sid = self._session_tokens.get(id(s))
+        if sid is None:
+            sid = str(next(self._rpc_sessions))
+            self._session_tokens[id(s)] = sid
+        self._call_rpc(s, "altype/action", {
+            "session": sid,
+            "action": item.action,
+            "row": {"id": item.id, "title": item.title, "data": dict(item.data)},
+            "settings": self._extra_settings(s.settings),
+        })
 
     def _run(self, s: PluginSession) -> None:
         spec = self._argv()
@@ -719,7 +852,7 @@ class CommandPlugin(Plugin):
         if not stream_lines:
             text = tail.rstrip("\r\n")
             if text:
-                s.add(Candidate(text=text, target=self._target_name(), tag=self.name))
+                s.add(Candidate(text=text, target=self._apply_target(s, self.apply, self._scope()), tag=self.name))
                 emitted = True
         elif tail.strip():
             if self._emit_line(s, tail, proto):

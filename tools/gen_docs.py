@@ -16,8 +16,10 @@ from typing import Iterable, Sequence
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "plugins" / "altype-llm" / "src"))
 
-from altype import command, config, llm_cli, rules  # noqa: E402
+from altype import command, config, rules  # noqa: E402
+from altype_llm import presets as llm_presets  # noqa: E402
 
 
 def org_table(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> str:
@@ -70,7 +72,7 @@ def gen_config_sections() -> str:
         "text": f"Input text reading and sentence splitting ({_fmt_choices(config.TEXT_SETTINGS)}).",
         "history": f"Session history on disk (off if omitted): {_fmt_choices(config.HISTORY_SETTINGS)}; default keep ={config.DEFAULT_KEEP_DAYS}d=.",
         "rules": "Named per-window overrides. Every rule whose =when:= matches the active window applies in order.",
-        "plugins": "Enabled plugins in menu order. Each entry is inline, a =.yaml= path, or uses =use:= to inherit from a =.yaml= file or another plugin.",
+        "plugins": "Enabled plugins in menu order. Each entry is inline, a =.yaml= path, or uses =use:= to inherit from a =.yaml= file, a local =.py= file, or another plugin.",
     }
     _check_keys("config.SECTIONS", config.SECTIONS, meta)
     rows = [(f"={name}=", "no", meta[name]) for name in config.SECTIONS]
@@ -111,6 +113,7 @@ def gen_rule_outcomes() -> str:
 def gen_command_keys() -> str:
     protocols = _fmt_choices(command.PROTOCOLS)
     scopes = _fmt_choices(command.SCOPES)
+    applies = _fmt_choices(command.APPLIES)
     meta: dict[str, tuple[str, str]] = {
         "command": ("(either =command= or =pipe=)", "Program to run directly (no shell). Relative paths like =./scripts/fix.py= resolve from the config folder."),
         "args": ("=[]=", "List of string arguments passed to =command=."),
@@ -118,7 +121,9 @@ def gen_command_keys() -> str:
         "pipe": ("(either =command= or =pipe=)", "Shorthand: runs a shell command string via =/bin/sh -c= with default =protocol: text=."),
         "protocol": ("=jsonl= (=text= for =pipe=)", f"Wire format: {protocols}."),
         "scope": ("=auto=", f"Which text to send and replace by default: {scopes}."),
+        "apply": ("=replace=", f"How picking a row edits your text: {applies}."),
         "title": ("plugin name", "Display name in the menu."),
+        "description": ('=""=', "Short description shown under the title in the menu."),
         "verb": ('=""=', 'Header prefix before your text (for example, ="Check"=).'),
         "status": ('"<title>..."', 'Status line shown while the command runs (set =""= to hide).'),
         "timeout": ("=15=", "Seconds before Altype stops the command."),
@@ -129,16 +134,19 @@ def gen_command_keys() -> str:
     }
     _check_keys("command.RESERVED", command.RESERVED, meta)
     order = [
-        "command", "args", "env", "pipe", "protocol", "scope",
-        "title", "verb", "status", "timeout", "needs_text", "judges", "when", "settings",
+        "command", "args", "env", "pipe", "protocol", "scope", "apply",
+        "title", "description", "verb", "status", "timeout", "needs_text", "judges", "when", "settings",
     ]
     rows = [(f"={name}=", meta[name][0], meta[name][1]) for name in order]
     return org_table(["Key", "Default", "Meaning"], rows)
 
 
 def gen_llm_presets() -> str:
-    rows = [(f"={name}=", title) for name, (title, _prompt) in llm_cli.PRESETS.items()]
-    return org_table(["Preset", "Default title"], rows)
+    rows = [
+        (f"={name}=", info.title, info.description)
+        for name, info in llm_presets.builtin_presets().items()
+    ]
+    return org_table(["Preset", "Default title", "Description"], rows)
 
 
 GENERATORS = {
@@ -152,6 +160,7 @@ GENERATORS = {
 DOC_FILES = [
     ROOT / "docs" / "config-schema.org",
     ROOT / "docs" / "command-plugins.org",
+    ROOT / "plugins" / "altype-llm" / "README.org",
 ]
 
 BLOCK_RE = re.compile(

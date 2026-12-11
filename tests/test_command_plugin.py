@@ -621,3 +621,152 @@ def test_try_selection_composing_more_and_pick(tmp_path: Path, capsys):
     assert "text after: 'Done. ABC'" in capsys.readouterr().out
     assert main(["--config", str(cfg), "try", "hi", "-p", "up", "--pick", "9"]) == 2
     assert "no row '9'" in capsys.readouterr().err
+
+
+def test_apply_after_and_insert_modes(tmp_path: Path, make_altype):
+    make_script(
+        tmp_path / "modes.py",
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        "req = json.load(sys.stdin)\n"
+        "print(json.dumps({'text': 'answer', 'apply': 'after'}), flush=True)\n"
+        "print(json.dumps({'text': 'inserted', 'apply': 'insert'}), flush=True)\n",
+    )
+    altype = make_altype({
+        "plugins": {
+            "modes": {"command": "./modes.py"},
+            "pipe-after": {"pipe": "echo suffix", "apply": "after"},
+            "bad-apply": {"pipe": "echo x", "apply": "sideways"},
+        },
+    })
+    assert any("apply:" in p for p in altype.check())
+
+    v = done(altype, altype.open({"before": "What is 2+2?"}, "modes"))
+    p_after = altype.pick(v["session"], row(v, "answer")["id"])
+    assert p_after["edit"] == {"mode": "before", "delete": 0, "text": " answer"}
+
+    v2 = done(altype, altype.open({"before": "What is 2+2?"}, "modes"))
+    p_ins = altype.pick(v2["session"], row(v2, "inserted")["id"])
+    assert p_ins["edit"] == {"mode": "before", "delete": 0, "text": "inserted"}
+
+    v3 = done(altype, altype.open({"before": "hello "}, "pipe-after"))
+    p_pipe = altype.pick(v3["session"], row(v3, "suffix")["id"])
+    assert p_pipe["edit"] == {"mode": "before", "delete": 0, "text": "suffix"}
+
+    # With composing text still in the preedit, the pick commits it first,
+    # so the answer lands after it, not before it.
+    v4 = done(altype, altype.open({"before": "", "composing": "what is rust"}, "modes"))
+    p_comp = altype.pick(v4["session"], row(v4, "answer")["id"])
+    assert p_comp["edit"] == {"mode": "composing", "delete": 0, "text": "what is rust answer"}
+
+
+def test_jsonrpc_interactive_input_action_and_menu_description(tmp_path: Path, make_altype):
+    from altype.plugins.menu import Menu
+
+    make_script(
+        tmp_path / "rpc_ask.py",
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        "def send(o): print(json.dumps(o), flush=True)\n"
+        "for line in sys.stdin:\n"
+        "    m = json.loads(line)\n"
+        "    meth, mid, p = m.get('method'), m.get('id'), m.get('params') or {}\n"
+        "    if meth == 'initialize':\n"
+        "        send({'jsonrpc': '2.0', 'id': mid, 'result': {\n"
+        "            'title': 'Quick Ask', 'description': 'Answer with follow-up',\n"
+        "            'needs_text': False, 'apply': 'after',\n"
+        "        }})\n"
+        "    elif meth == 'altype/open':\n"
+        "        sid = p['session']\n"
+        "        if not p.get('text'):\n"
+        "            send({'jsonrpc': '2.0', 'method': 'altype/input', 'params': {'session': sid, 'prompt': 'Q: '}})\n"
+        "            send({'jsonrpc': '2.0', 'id': mid, 'result': {}})\n"
+        "        else:\n"
+        "            send({'jsonrpc': '2.0', 'id': mid, 'result': {'rows': [\n"
+        "                {'text': 'ans:' + p['text']},\n"
+        "                {'action': 'follow', 'title': 'Follow up', 'data': {'q': 'more'}},\n"
+        "            ]}})\n"
+        "    elif meth == 'altype/submit':\n"
+        "        send({'jsonrpc': '2.0', 'id': mid, 'result': {'rows': [\n"
+        "            {'text': 'sub:' + p['text'], 'apply': 'insert'},\n"
+        "            {'action': 'follow', 'title': 'Next question', 'data': {'q': 'second'}},\n"
+        "        ]}})\n"
+        "    elif meth == 'altype/action':\n"
+        "        q = p['row']['data']['q']\n"
+        "        send({'jsonrpc': '2.0', 'id': mid, 'result': {\n"
+        "            'clear': True, 'rows': [{'text': 'followed:' + q, 'apply': 'insert'}],\n"
+        "        }})\n"
+        "    elif meth == 'shutdown':\n"
+        "        break\n",
+    )
+    altype = make_altype(
+        {
+            "plugins": {
+                "qask": {"command": "./rpc_ask.py", "protocol": "jsonrpc"},
+                "menu": {},
+            },
+        },
+        plugins={"menu": Menu},
+    )
+    assert altype.check() == []
+
+    # Menu shows description from initialize and filters by it.
+    mview = altype.open({"before": ""}, "menu")
+    assert texts(mview) == ["Quick Ask"]
+    assert row(mview, "Quick Ask")["lines"] == ["Answer with follow-up"]
+    mview = altype.change(mview["session"], "follow-up")
+    assert texts(mview) == ["Quick Ask"]
+
+    # Pick Quick Ask from menu with empty text -> opens inline prompt.
+    view = done(altype, altype.pick(mview["session"], row(mview, "Quick Ask")["id"])["view"])
+    assert view["input"] == {"prompt": "Q: "}
+
+    # Submit a question -> gets reply and follow-up action row.
+    view = done(altype, altype.submit(view["session"], "hello"))
+    assert "input" not in view
+    assert texts(view) == ["sub:hello", "Next question"]
+
+    # Pick follow-up action -> clears old rows and replaces with next turn.
+    view = done(altype, altype.pick(view["session"], row(view, "Next question")["id"])["view"])
+    assert texts(view) == ["followed:second"]
+    pick = altype.pick(view["session"], row(view, "followed:second")["id"])
+    assert pick["edit"] == {"mode": "before", "delete": 0, "text": "followed:second"}
+
+
+def test_use_local_python_plugin_file(tmp_path: Path, make_altype):
+    py_file = tmp_path / "custom" / "rev.py"
+    py_file.parent.mkdir(parents=True)
+    py_file.write_text(
+        "from altype import Candidate, Plugin\n"
+        "class Reverse(Plugin):\n"
+        "    title = 'Reverse'\n"
+        "    description = 'Reverse the input text'\n"
+        "    def open(self, s):\n"
+        "        prefix = str(self.settings.get('prefix', ''))\n"
+        "        s.add(Candidate(prefix + s.subject.text[::-1]))\n",
+        encoding="utf-8",
+    )
+    altype = make_altype({
+        "plugins": {
+            "rev": {"use": "./custom/rev.py", "prefix": "!"},
+            "rev2": {"use": "rev", "prefix": "?"},
+        },
+    })
+    assert altype.check() == []
+    v1 = done(altype, altype.open({"before": "abc"}, "rev"))
+    assert texts(v1) == ["!cba"]
+    v2 = done(altype, altype.open({"before": "abc"}, "rev2"))
+    assert texts(v2) == ["?cba"]
+
+
+def test_rpc_session_callback_stays_until_the_last_overlapping_call_ends():
+    from altype.command import _JsonRpcClient
+
+    client = _JsonRpcClient(["true"], None, None)
+    cb = lambda m, p: None  # noqa: E731
+    client.register_session("1", cb)  # the open call
+    client.register_session("1", cb)  # a follow-up picked while open still runs
+    client.unregister_session("1")  # the first call ends
+    assert client._sessions.get("1") is cb  # rows for the second call still arrive
+    client.unregister_session("1")
+    assert "1" not in client._sessions

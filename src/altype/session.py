@@ -303,9 +303,13 @@ class PluginSession:
 
     def openers(self) -> list[tuple[str, str]]:
         """(name, title) of each plugin that can open a list here, but this one."""
+        return [(name, title) for name, title, _desc in self.opener_info()]
+
+    def opener_info(self) -> list[tuple[str, str, str]]:
+        """(name, title, description) of each plugin that can open a list here, but this one."""
         has_text = self._session.subject.main is not None
         return [
-            (p.name, p.title or p.name)
+            (p.name, p.title or p.name, p.description)
             for p in self._session.plugins
             if p.opens and p is not self._plugin and (has_text or not p.needs_text)
         ]

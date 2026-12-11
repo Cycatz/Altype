@@ -54,7 +54,7 @@ human these questions (group them into one short message):
    run those in their own terminal (or to run `make install` there, which asks
    before running them). The `uv` and `rustup` installers need no `sudo`; run
    them only after the human agrees. Never run `sudo` without asking.
-2. **LLM provider and credentials (`~/.config/altype/llm.yaml`):** which
+2. **LLM provider and credentials (`~/.config/altype/plugins/altype-llm/config.yaml`):** which
    provider (`openai`, `anthropic`, `gemini`, or a custom `base_url`) and model
    they want, and where the API key should live (`api_key_file`,
    `api_key_command`, or env vars `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
@@ -67,9 +67,9 @@ human these questions (group them into one short message):
    `rewrite: [Alt+period]`).
 4. **Plugins:** defaults are `rewrite`, `translate`, `ask` (via `altype-llm`),
    and `menu`. Ask if they want to add `fix`, `shorten`, `polite`, `dictionary`
-   (requires local StarDict `.ifo`/`.idx`/`.dict` files), shared instruction
-   folders (`instruction_paths`), or custom `command:` / `pipe:` plugins (such
-   as `claude -p` or `emacsclient`).
+   (requires local StarDict `.ifo`/`.idx`/`.dict` files), custom `altype-llm`
+   presets (`~/.config/altype/plugins/altype-llm/presets.yaml`), or custom
+   `command:` / `pipe:` plugins (such as `claude -p` or `emacsclient`).
 5. **Privacy and risky options (off by default):** explicitly confirm each
    before enabling:
    - `rules.<name>.never_send: true`: which apps or window titles must never

@@ -1,0 +1,55 @@
+#+title: Changelog
+
+* 0.2.0
+
+=altype-llm= now lives in its own package (=plugins/altype-llm/=) and builds
+prompts from composable presets. See
+[[file:plugins/altype-llm/README.org][plugins/altype-llm/README.org]].
+
+** Upgrading to 0.2.0
+
+These still work, but have new names:
+
+- =settings.action:= is now =settings.preset:=.
+- =~/.config/altype/llm.yaml= is now
+  =~/.config/altype/plugins/altype-llm/config.yaml=. The old file is still read
+  when the new one does not exist.
+
+These were removed. =altype-llm= shows an info row in the list when it sees
+them, and keeps working without them:
+
+- The =instructions:=, =instruction_paths:=, and =add_instructions:= settings,
+  and the =--instruction= and =--instruction-path= flags. Put the text in a
+  preset with =system: {append: ...}=, which takes text or a file path:
+
+  #+begin_src yaml
+  # ~/.config/altype/plugins/altype-llm/presets.yaml
+  presets:
+    commit-rewrite:
+      parents: [rewrite]
+      system:
+        append: ~/.claude/skills/commit-style/SKILL.md
+  #+end_src
+
+  Then use =preset: commit-rewrite= in =config.yaml=.
+- The built-in =no-em-dash= instruction. =altype-llm= still replaces em dashes
+  in replies (turn this off with =avoid_em_dash: false=), but no longer asks the
+  model to avoid them.
+
+These used to fail with no error, and now show one:
+
+- An unknown preset name, such as =preset: shortn=. Before, =altype-llm= ran
+  the rewrite prompt under that name. An unknown name still works when you give
+  your own =system:= prompt.
+- A prompt path that names no file, such as =system: ./prompts/fix.md=. Before,
+  the model got the path itself as its prompt. A relative path in Altype's
+  =settings:= resolves from the folder of the plugin's settings file.
+
+Smaller changes:
+
+- =--prompt= and =--prompt-file= now win over =settings.system=. Before,
+  =settings.system= won.
+- A one-line =system:= value that names a file that exists (such as
+  =~/notes/voice.md=) is now read as that file.
+- Python plugins: =Action= has a new =note= field before =group=. Pass =group=
+  by name, as in =Action(title, "open", group="new")=.

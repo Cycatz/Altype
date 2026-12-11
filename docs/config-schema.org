@@ -33,11 +33,11 @@ plugins:
     command: altype-llm
     protocol: jsonrpc
     settings:
-      action: rewrite
+      preset: rewrite
   fix:
     use: rewrite
     settings:
-      action: fix
+      preset: fix
   dictionary: dictionary.yaml
   menu: {}
 
@@ -52,22 +52,23 @@ rules:                  # per-window overrides (all matching rules apply in orde
     when: {app: "thunderbird|mutt"}
     plugins:
       rewrite:
-        system: "Rewrite in a formal, polite tone."
+        settings:
+          tone: formal
 #+end_src
 
 * Top-level sections
 
 # BEGIN: generated config-sections
-| Section    | Required | Purpose                                                                                                                                              |
-|------------+----------+------------------------------------------------------------------------------------------------------------------------------------------------------|
-| =triggers= | no       | Maps plugin names to hotkey lists (for example =menu: [Alt+slash]=).                                                                                 |
-| =keys=     | no       | Navigation keys inside the list (=down=, =up=, =pick=, =pick-label=, =keep=, =more=, =less=, =close=).                                               |
-| =ui=       | no       | List appearance: =labels= (=auto=, =override=, default =auto=), =hints= (=bottom=, =top=, =off=, default =bottom=), =max_chars= (int, default =76=). |
-| =privacy=  | no       | Global privacy defaults: =mask_secrets= (bool, default =true=), =never_send= (rule map).                                                             |
-| =text=     | no       | Input text reading and sentence splitting (=split_lowercase=, =abbreviations=, =clipboard=).                                                         |
-| =history=  | no       | Session history on disk (off if omitted): =record=, =keep=, =dir=, =rules=; default keep =14d=.                                                      |
-| =plugins=  | no       | Enabled plugins in menu order. Each entry is inline, a =.yaml= path, or uses =use:= to inherit from a =.yaml= file or another plugin.                |
-| =rules=    | no       | Named per-window overrides. Every rule whose =when:= matches the active window applies in order.                                                     |
+| Section    | Required | Purpose                                                                                                                                                    |
+|------------+----------+------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| =triggers= | no       | Maps plugin names to hotkey lists (for example =menu: [Alt+slash]=).                                                                                       |
+| =keys=     | no       | Navigation keys inside the list (=down=, =up=, =pick=, =pick-label=, =keep=, =more=, =less=, =close=).                                                     |
+| =ui=       | no       | List appearance: =labels= (=auto=, =override=, default =auto=), =hints= (=bottom=, =top=, =off=, default =bottom=), =max_chars= (int, default =76=).       |
+| =privacy=  | no       | Global privacy defaults: =mask_secrets= (bool, default =true=), =never_send= (rule map).                                                                   |
+| =text=     | no       | Input text reading and sentence splitting (=split_lowercase=, =abbreviations=, =clipboard=).                                                               |
+| =history=  | no       | Session history on disk (off if omitted): =record=, =keep=, =dir=, =rules=; default keep =14d=.                                                            |
+| =plugins=  | no       | Enabled plugins in menu order. Each entry is inline, a =.yaml= path, or uses =use:= to inherit from a =.yaml= file, a local =.py= file, or another plugin. |
+| =rules=    | no       | Named per-window overrides. Every rule whose =when:= matches the active window applies in order.                                                           |
 # END: generated config-sections
 
 * =rules:= schema

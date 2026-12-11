@@ -27,8 +27,8 @@ command prints rows, and the user picks one to replace their text.
 |------------------------------------------------|---------------------------------------|
 | A shell one-liner, one result                  | `pipe:` (protocol `text`)             |
 | A few results, one per output line             | `protocol: lines`                     |
-| Notes, info rows, partial replace, a verdict   | `protocol: jsonl` (a script)          |
-| Slow startup (a big model or dictionary), or → details | `protocol: jsonrpc` (a server) |
+| Notes, info rows, partial replace, `apply: after \| insert`, a verdict | `protocol: jsonl` (a script) |
+| Slow startup, `→` details, inline prompts (`altype/input` / `altype/submit`), or follow-up `action` rows | `protocol: jsonrpc` (a server) |
 
 | The text the plugin gets           | `scope:`    |
 |------------------------------------|-------------|

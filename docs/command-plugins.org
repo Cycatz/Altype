@@ -41,22 +41,24 @@ and a worked example.
 * Config keys
 
 # BEGIN: generated command-keys
-| Key          | Default                      | Meaning                                                                                                    |
-|--------------+------------------------------+------------------------------------------------------------------------------------------------------------|
-| =command=    | (either =command= or =pipe=) | Program to run directly (no shell). Relative paths like =./scripts/fix.py= resolve from the config folder. |
-| =args=       | =[]=                         | List of string arguments passed to =command=.                                                              |
-| =env=        | ={}=                         | Extra environment variables merged into the process environment.                                           |
-| =pipe=       | (either =command= or =pipe=) | Shorthand: runs a shell command string via =/bin/sh -c= with default =protocol: text=.                     |
-| =protocol=   | =jsonl= (=text= for =pipe=)  | Wire format: =jsonl=, =text=, =lines=, =jsonrpc=.                                                          |
-| =scope=      | =auto=                       | Which text to send and replace by default: =auto=, =sentence=, =line=, =word=, =selection=.                |
-| =title=      | plugin name                  | Display name in the menu.                                                                                  |
-| =verb=       | =""=                         | Header prefix before your text (for example, ="Check"=).                                                   |
-| =status=     | "<title>..."                 | Status line shown while the command runs (set =""= to hide).                                               |
-| =timeout=    | =15=                         | Seconds before Altype stops the command.                                                                   |
-| =needs_text= | =true=                       | Set =false= if the command can run with no text before the cursor or selected.                             |
-| =judges=     | =false=                      | Set =true= if the command emits a =verdict= (shows the "Keep yours" row).                                  |
-| =when=       | (any)                        | Standard Altype place filter.                                                                              |
-| =settings=   | ={}=                         | Plugin-specific settings sent in JSONL/JSON-RPC =settings= (deep-merged with =use:=).                      |
+| Key           | Default                      | Meaning                                                                                                    |
+|---------------+------------------------------+------------------------------------------------------------------------------------------------------------|
+| =command=     | (either =command= or =pipe=) | Program to run directly (no shell). Relative paths like =./scripts/fix.py= resolve from the config folder. |
+| =args=        | =[]=                         | List of string arguments passed to =command=.                                                              |
+| =env=         | ={}=                         | Extra environment variables merged into the process environment.                                           |
+| =pipe=        | (either =command= or =pipe=) | Shorthand: runs a shell command string via =/bin/sh -c= with default =protocol: text=.                     |
+| =protocol=    | =jsonl= (=text= for =pipe=)  | Wire format: =jsonl=, =text=, =lines=, =jsonrpc=.                                                          |
+| =scope=       | =auto=                       | Which text to send and replace by default: =auto=, =sentence=, =line=, =word=, =selection=.                |
+| =apply=       | =replace=                    | How picking a row edits your text: =replace=, =after=, =insert=.                                           |
+| =title=       | plugin name                  | Display name in the menu.                                                                                  |
+| =description= | =""=                         | Short description shown under the title in the menu.                                                       |
+| =verb=        | =""=                         | Header prefix before your text (for example, ="Check"=).                                                   |
+| =status=      | "<title>..."                 | Status line shown while the command runs (set =""= to hide).                                               |
+| =timeout=     | =15=                         | Seconds before Altype stops the command.                                                                   |
+| =needs_text=  | =true=                       | Set =false= if the command can run with no text before the cursor or selected.                             |
+| =judges=      | =false=                      | Set =true= if the command emits a =verdict= (shows the "Keep yours" row).                                  |
+| =when=        | (any)                        | Standard Altype place filter.                                                                              |
+| =settings=    | ={}=                         | Plugin-specific settings sent in JSONL/JSON-RPC =settings= (deep-merged with =use:=).                      |
 # END: generated command-keys
 
 - =scope=: =auto= is the selection if there is one, else the sentence.
@@ -148,11 +150,22 @@ and the rest stays. For =text: "we waited ? the beach"=:
 {"text": "on", "replace": [10, 11], "display": "waited on the"}
 #+end_src
 
-The pick gives =we waited on the beach=. A row with =replace= ignores =scope=.
-If =replace= is not two whole numbers inside =text=, Altype shows an info row
-(=replace: [5, 999] is outside the text (7 characters)=). If a secret in your
-text was masked, the positions do not match your text, so Altype shows an
-info row and drops the candidate.
+The pick gives =we waited on the beach=. A row with =replace= ignores =scope=
+and =apply=. If =replace= is not two whole numbers inside =text=, Altype shows
+an info row (=replace: [5, 999] is outside the text (7 characters)=). If a
+secret in your text was masked, the positions do not match your text, so Altype
+shows an info row and drops the candidate.
+
+A candidate can also set ="apply": "replace" | "after" | "insert"= (defaulting
+to the plugin's =apply:= setting): =after= types the text after the cursor (or
+after the selection) with a leading space when needed, and =insert= types at
+the cursor without deleting anything.
+
+*** Action row (clickable, triggers =altype/action= in =jsonrpc=)
+
+#+begin_src json
+{"action": "follow", "title": "Ask: How fast is it?", "note": "follow-up", "group": "new", "data": {"question": "How fast is it?"}}
+#+end_src
 
 *** Info row (read-only, not pickable)
 
@@ -204,31 +217,43 @@ plugins:
    #+begin_src json
    {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"v": 1, "name": "dict", "settings": {}}}
    #+end_src
-   The server replies with optional defaults (=title=, =verb=, =judges=,
-   =needs_text=). Keys set in =config.yaml= win:
+   The server replies with optional defaults (=title=, =description=, =verb=,
+   =apply=, =judges=, =needs_text=). Keys set in =config.yaml= win:
    #+begin_src json
-   {"jsonrpc": "2.0", "id": 1, "result": {"title": "Dictionary", "verb": "Look up"}}
+   {"jsonrpc": "2.0", "id": 1, "result": {"title": "Dictionary", "description": "Offline StarDict lookup", "verb": "Look up"}}
    #+end_src
 2. Open (=altype/open=): the params are the =jsonl= stdin object above, plus
    ="session"=, an ID for this list:
    #+begin_src json
    {"jsonrpc": "2.0", "id": 2, "method": "altype/open", "params": {"session": "1", "v": 1, "text": "hello", "scope": "word", "...": "..."}}
    #+end_src
-   The server can stream rows (or a verdict) as notifications while working:
+   The server can stream rows (candidate, info, action, or verdict), open an
+   inline prompt (=altype/input=), or clear prior rows (=altype/clear=) as
+   notifications while working:
    #+begin_src json
    {"jsonrpc": "2.0", "method": "altype/row", "params": {"session": "1", "row": {"text": "hi", "note": "greeting", "data": {"sense": 1}}}}
+   {"jsonrpc": "2.0", "method": "altype/input", "params": {"session": "1", "prompt": "Ask: "}}
+   {"jsonrpc": "2.0", "method": "altype/clear", "params": {"session": "1"}}
    #+end_src
-   Then reply to the request, optionally with more rows:
+   Then reply to the request, optionally with =rows=, =clear=, or =input=:
    #+begin_src json
    {"jsonrpc": "2.0", "id": 2, "result": {"rows": [{"text": "hey"}]}}
    #+end_src
-3. Details (=altype/details=): when the user presses =→= on a row, Altype sends
+3. Submit (=altype/submit=): when the user submits text into an =altype/input=
+   prompt, Altype sends ={"session": "1", "text": "...", "settings": {...}}=.
+   The server responds and streams rows the same way as =altype/open=.
+4. Action (=altype/action=): when the user picks an =action= row, Altype sends
+   ={"session": "1", "action": "follow", "row": {"id": "...", "title": "...", "data": {...}}, "settings": {...}}=.
+   The server can send =altype/clear= and stream follow-up rows.
+5. Details (=altype/details=): when the user presses =→= on a row, Altype sends
    ={"session": "1", "row": {"id": "...", "text": "...", "data": {...}}}=
    (=row: null= for "Keep yours"). =data= is the row's own =data=. The server
    replies ={"lines": ["..."]}=, shown in italic under the row.
-4. Cancel (=altype/cancel=): if the user closes the list while =altype/open= is
-   still running, Altype sends a notification ={"session": "1"}=.
-5. Shutdown (=shutdown=): on reload or exit, Altype sends a =shutdown=
+6. Cancel (=altype/cancel=) and Close (=altype/close=): if the user closes the
+   list while a request is running, Altype sends =altype/cancel=
+   (={"session": "1"}=); on close, it sends =altype/close=
+   (={"session": "1", "how": "esc"}=).
+7. Shutdown (=shutdown=): on reload or exit, Altype sends a =shutdown=
    notification and closes stdin.
 
 * Lifecycle and errors
@@ -271,9 +296,9 @@ still starts on load, and gets only =initialize=.)
 
 * Importing and overriding with =use:=
 
-Any plugin entry can inherit from a YAML file or another plugin with =use:=.
-Keys you give replace the inherited ones, except =settings:=, which
-deep-merges (nested mappings merge key by key):
+Any plugin entry can inherit from a YAML file, a local =.py= plugin file, or
+another plugin with =use:=. Keys you give replace the inherited ones, except
+=settings:=, which deep-merges (nested mappings merge key by key):
 
 #+begin_src yaml
 plugins:
@@ -286,6 +311,9 @@ plugins:
   custom-pipe:
     use: base-pipe.yaml
     scope: word
+  my-local:
+    use: ./my_plugin.py
+    prefix: ">> "
 #+end_src
 
 * Per-place settings with =rules:=
@@ -307,35 +335,51 @@ A rule cannot change how a command runs (=command=, =timeout=, =scope=,
 
 * Built-in example: =altype-llm=
 
-Altype ships a standalone =altype-llm= command that speaks =protocol: jsonrpc=
-by default (or =protocol: jsonl= with =--jsonl=), reading model and instruction
-settings from =llm.yaml= (or =$ALTYPE_LLM_CONFIG=) and supporting OpenAI,
-Anthropic, and Gemini:
+Altype ships a standalone =altype-llm= plugin (=plugins/altype-llm/=) that
+speaks =protocol: jsonrpc= by default (or =protocol: jsonl= with =--jsonl=,
+plain text with =--text=). It reads model settings and presets from
+=~/.config/altype/plugins/altype-llm/config.yaml= (or =$ALTYPE_LLM_CONFIG=,
+falling back to =~/.config/altype/llm.yaml=) and supports OpenAI, Anthropic,
+and Gemini:
 
 # BEGIN: generated llm-presets
-| Preset      | Default title  |
-|-------------+----------------|
-| =rewrite=   | Rewrite        |
-| =fix=       | Fix grammar    |
-| =shorten=   | Shorten        |
-| =polite=    | Make it polite |
-| =translate= | Translate      |
-| =ask=       | Ask            |
+| Preset      | Default title  | Description                                                      |
+|-------------+----------------+------------------------------------------------------------------|
+| =rewrite=   | Rewrite        | Review English and suggest natural rewrites with register badges |
+| =fix=       | Fix grammar    | Fix grammar and spelling while keeping your wording              |
+| =shorten=   | Shorten        | Make text shorter and more direct                                |
+| =polite=    | Make it polite | Rewrite text in a polite, natural tone                           |
+| =translate= | Translate      | Translate between English and Traditional Chinese                |
+| =ask=       | Ask            | Answer a question with a follow-up suggestion                    |
 # END: generated llm-presets
 
+Presets follow a YAML-first, =gptel=-style overlay model. Define custom presets
+(or override built-ins) in =~/.config/altype/plugins/altype-llm/presets.yaml=
+or under =presets:= in =config.yaml=:
+
+- =parents:= inherits from one or more presets left-to-right.
+- Any field accepts ={append: ...}=, ={prepend: ...}=, or ={merge: ...}=
+  combinators; plain values replace.
+- Prompt fields (=system:=, =explain_prompt:=) accept inline text, a =.md= /
+  =.txt= file path (or a folder containing =SKILL.md=, YAML frontmatter
+  stripped), or a list of both.
+- Orthogonal switches control behavior without editing Python: =format=
+  (=json= | =text=), =apply= (=replace= | =after= | =insert=), =input=
+  (=text= | =prompt= | =auto=), =follow_up=, =review=, =tones=, =explain=,
+  =context=, =options=, =wrap_text=, and =avoid_em_dash=.
+
 #+begin_src yaml
+# ~/.config/altype/config.yaml
 plugins:
   rewrite:
     command: altype-llm
     protocol: jsonrpc
     settings:
-      action: rewrite
-      instruction_paths: [~/notes/ai-instructions, ~/.claude/skills]
-      instructions: [no-em-dash, english-voice]
+      preset: rewrite
   ask:
     use: rewrite
     settings:
-      action: ask
+      preset: ask
 
 rules:
   git-commit:
@@ -343,13 +387,12 @@ rules:
     plugins:
       rewrite:
         settings:
-          add_instructions: [commit-style]
+          system:
+            append: ~/.claude/skills/commit-style/SKILL.md
 #+end_src
 
-Instruction names resolve to =<name>.md= or =<name>/SKILL.md= in
-=instruction_paths= (or built-in =no-em-dash=). YAML frontmatter between =---=
-lines is stripped, and files are reread when modified. Set =instructions: []= to
-disable built-in instructions.
+Run =altype-llm --list-presets= to see all built-in and user presets. =action:=
+is accepted as an alias for =preset:=.
 
 * Example: NetSpeak phrase search
 

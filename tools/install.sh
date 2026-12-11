@@ -112,7 +112,7 @@ fi
 cat <<'EOF'
 
 Done. Next steps:
-  1. Create ~/.config/altype/llm.yaml with your API provider and model (see example/llm.yaml).
+  1. Create ~/.config/altype/plugins/altype-llm/config.yaml with your API provider and model (see example/llm.yaml).
   2. Run: altype check
   3. Test in the terminal: altype try "i cant sleep tonight" -p rewrite
   4. Press Alt+/ in any app to open the plugin menu.

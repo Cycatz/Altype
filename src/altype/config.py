@@ -21,9 +21,9 @@ from .rules import did_you_mean
 # here needs your own files, and nothing is sent anywhere until you trigger it.
 DEFAULT_OPEN: dict[str, list[str]] = {"menu": ["Alt+slash"]}
 DEFAULT_PLUGINS: dict[str, Any] = {
-    "rewrite": {"command": "altype-llm", "protocol": "jsonrpc", "settings": {"action": "rewrite"}},
-    "translate": {"use": "rewrite", "settings": {"action": "translate"}},
-    "ask": {"use": "rewrite", "settings": {"action": "ask"}},
+    "rewrite": {"command": "altype-llm", "protocol": "jsonrpc", "settings": {"preset": "rewrite"}},
+    "translate": {"use": "rewrite", "settings": {"preset": "translate"}},
+    "ask": {"use": "rewrite", "settings": {"preset": "ask"}},
     "menu": {},
 }
 DEFAULT_KEYS: dict[str, list[str]] = {
@@ -68,15 +68,15 @@ plugins:                      # on, in this order
     command: altype-llm
     protocol: jsonrpc
     settings:
-      action: rewrite
+      preset: rewrite
   translate:
     use: rewrite
     settings:
-      action: translate
+      preset: translate
   ask:
     use: rewrite
     settings:
-      action: ask
+      preset: ask
   menu: {}
 
 rules:                        # per-window overrides
@@ -127,6 +127,7 @@ class PluginEntry:
     settings: dict[str, Any]
     path: Path | None  # the imported settings file, if any
     base: str | None = None  # plugin class name when `use:` names another plugin
+    py_path: Path | None = None  # local .py plugin file when `use:` points at one
 
 
 @dataclass
@@ -454,6 +455,13 @@ def load(path: Path | None = None) -> Config:
             return {}, file
         return loaded, file
 
+    def _resolve_ref_path(ref: str, base_dir: Path) -> Path:
+        file = Path(ref).expanduser()
+        return file if file.is_absolute() else base_dir / file
+
+    def _is_py_ref(ref: str) -> bool:
+        return ref.endswith(".py")
+
     def _is_file_ref(ref: str, base_dir: Path) -> bool:
         return ref.endswith((".yaml", ".yml")) or "/" in ref or ref.startswith("~") or (base_dir / ref).is_file()
 
@@ -475,14 +483,18 @@ def load(path: Path | None = None) -> Config:
             ref = value["use"]
             overrides = {k: v for k, v in value.items() if k != "use"}
             if not isinstance(ref, str) or not ref.strip():
-                problems.append(f"{where}: plugins.{name}.use: must be a plugin name or YAML file")
+                problems.append(f"{where}: plugins.{name}.use: must be a plugin name, YAML file, or .py file")
                 entries.append(PluginEntry(name, overrides, None))
                 continue
-            if _is_file_ref(ref, path.parent):
+            if _is_py_ref(ref):
+                entries.append(PluginEntry(name, overrides, None, py_path=_resolve_ref_path(ref, path.parent)))
+            elif _is_file_ref(ref, path.parent):
                 base_settings, file = _load_yaml_dict(ref, path.parent)
-                base_name = base_settings.get("use") if isinstance(base_settings.get("use"), str) else None
+                raw_use = base_settings.get("use") if isinstance(base_settings.get("use"), str) else None
+                base_py = _resolve_ref_path(raw_use, file.parent) if raw_use and _is_py_ref(raw_use) else None
+                base_name = None if base_py is not None else raw_use
                 merged = merge_plugin({k: v for k, v in base_settings.items() if k != "use"}, overrides)
-                entries.append(PluginEntry(name, merged, file, base=base_name))
+                entries.append(PluginEntry(name, merged, file, base=base_name, py_path=base_py))
             else:
                 entries.append(PluginEntry(name, overrides, None, base=ref))
             continue
@@ -490,10 +502,12 @@ def load(path: Path | None = None) -> Config:
             problems.append(f"{where}: plugins.{name}: give a settings file, or {{}} for the defaults")
             continue
         settings, file = _load_yaml_dict(value, path.parent)
-        base_name = settings.get("use") if isinstance(settings.get("use"), str) else None
-        if base_name:
+        raw_use = settings.get("use") if isinstance(settings.get("use"), str) else None
+        base_py = _resolve_ref_path(raw_use, file.parent) if raw_use and _is_py_ref(raw_use) else None
+        base_name = None if base_py is not None else raw_use
+        if raw_use:
             settings = {k: v for k, v in settings.items() if k != "use"}
-        entries.append(PluginEntry(name, settings, file, base=base_name))
+        entries.append(PluginEntry(name, settings, file, base=base_name, py_path=base_py))
 
     # Resolve plugin-to-plugin `use:` inheritance (settings + base class)
     by_name = {e.name: e for e in entries}
@@ -517,6 +531,8 @@ def load(path: Path | None = None) -> Config:
                 merged = merge_plugin(merged, parent.settings)
             entry.settings = merge_plugin(merged, entry.settings)
             entry.base = chain[-1].base or chain[-1].name
+            if entry.py_path is None:
+                entry.py_path = next((p.py_path for p in chain if p.py_path is not None), None)
             if entry.path is None:
                 entry.path = next((p.path for p in chain if p.path is not None), None)
 

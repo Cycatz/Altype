@@ -38,7 +38,7 @@ class Menu(Plugin):
         return problems
 
     def open(self, s: PluginSession) -> None:
-        openers = s.openers()
+        openers = s.opener_info()
         if not openers:
             s.add(Status("No text here: type a sentence, or select some first"))
             return
@@ -52,17 +52,17 @@ class Menu(Plugin):
 
     def _show(self, s: PluginSession, query: str) -> None:
         s.remove(*[i for i in s.items if i.plugin == self.name])
-        openers: list[tuple[str, str]] = s.data.get("openers") or []
+        openers: list[tuple[str, str, str]] = s.data.get("openers") or []
         parts = query.lower().split()
         matched = [
-            (name, title)
-            for name, title in openers
-            if all(part in f"{name} {title}".lower() for part in parts)
+            (name, title, desc)
+            for name, title, desc in openers
+            if all(part in f"{name} {title} {desc}".lower() for part in parts)
         ]
         if not matched:
             s.add(Status(f"No match for {query.strip()!r}"))
             return
-        s.add(*(Action(title, "open", group="new", data={"plugin": name}) for name, title in matched))
+        s.add(*(Action(title, "open", note=desc, group="new", data={"plugin": name}) for name, title, desc in matched))
 
     def action(self, s: PluginSession, item: Item) -> None:
         if isinstance(item, Action) and item.action == "open":

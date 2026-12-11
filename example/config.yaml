@@ -27,27 +27,27 @@ plugins:                      # enabled plugins, in order
     command: altype-llm
     protocol: jsonrpc
     settings:
-      action: rewrite
+      preset: rewrite
   fix:
     use: rewrite
     settings:
-      action: fix
+      preset: fix
   shorten:
     use: rewrite
     settings:
-      action: shorten
+      preset: shorten
   polite:
     use: rewrite
     settings:
-      action: polite
+      preset: polite
   translate:
     use: rewrite
     settings:
-      action: translate
+      preset: translate
   ask:
     use: rewrite
     settings:
-      action: ask
+      preset: ask
   # upper:
   #   title: UPPERCASE
   #   pipe: "tr a-z A-Z"
@@ -65,4 +65,5 @@ rules:                        # per-window overrides (all matching rules apply)
   #   when: {app: "thunderbird|mutt"}
   #   plugins:
   #     rewrite:
-  #       system: "Rewrite in a formal, polite tone."
+  #       settings:
+  #         tone: formal

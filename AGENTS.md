@@ -18,8 +18,9 @@ in C++ (IBus support is experimental; fcitx5 is the supported frontend today).
 
 | Path | What it is |
 |---|---|
-| `src/altype/` | The core: sessions, subject, rows, keys, edits, command runner, rules, `altype-llm` |
+| `src/altype/` | The core: sessions, subject, rows, keys, edits, command runner, rules |
 | `src/altype/plugins/` | Built-in Python plugins (`menu`, `dictionary`) |
+| `plugins/altype-llm/` | Standalone `altype-llm` command plugin (zero imports from `altype`, YAML-first gptel-style presets) |
 | `fcitx5-altype/` | The fcitx5 module: keys, text, window, drawing the list |
 | `systemd/` | The user service that runs `altype serve` |
 | `tests/` | pytest tests, including end-to-end fcitx5 tests over D-Bus |

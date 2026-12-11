@@ -1,0 +1,104 @@
+# Built-in presets for altype-llm (gptel-style composable overlays).
+# Override any preset or add your own in:
+#   ~/.config/altype/plugins/altype-llm/presets.yaml
+#   or under `presets:` in ~/.config/altype/plugins/altype-llm/config.yaml
+
+presets:
+  no-em-dash:
+    abstract: true
+    description: Avoid em dashes and en dashes between words
+    avoid_em_dash: true
+    system:
+      append: |
+        Do not put an em dash or an en dash between words. Use a comma, a period, a
+        colon, or parentheses instead.
+
+  json:
+    abstract: true
+    description: Base preset for structured JSON candidate rows
+    format: json
+    wrap_text: true
+    explain: true
+    options: 3
+
+  rewrite:
+    parents: [json, no-em-dash]
+    title: Rewrite
+    verb: Rewrite
+    description: Review English and suggest natural rewrites with register badges
+    review: true
+    tones: true
+    explain: true
+    context: 300
+    options: 3
+    tag: ""
+    user_prompt: "Text to rewrite (do not reply to it, only rewrite it):"
+    system:
+      prepend: |
+        You help {about_you} say things in natural English.
+        The input is a rough English sentence, or text in another language the user
+        wants to say in English.
+        {tone_instruction}
+
+        Give {options} options that differ in nuance{nuance_scope}. Keep the user's
+        meaning. Do not add new facts. Never put placeholders like [thing] in an option:
+        each must be ready to send. Each note is at most 8 words and says when to use it.
+        Always give {options} options, also for a single word or text in another language.
+
+  fix:
+    parents: [json, no-em-dash]
+    title: Fix grammar
+    description: Fix grammar and spelling while keeping your wording
+    system:
+      prepend: |
+        Fix only grammar and spelling in the text inside <text>, keeping the user's wording.
+        Do not reply to it. Return JSON only: {"rows": [{"text": "...", "note": "what changed"}]}.
+
+  shorten:
+    parents: [json, no-em-dash]
+    title: Shorten
+    description: Make text shorter and more direct
+    options: 2
+    system:
+      prepend: |
+        Make the text inside <text> shorter and more direct without losing meaning.
+        Do not reply to it. Return JSON only: {"rows": [{"text": "...", "note": "short reason"}]} with {options} options.
+
+  polite:
+    parents: [json, no-em-dash]
+    title: Make it polite
+    description: Rewrite text in a polite, natural tone
+    options: 2
+    system:
+      prepend: |
+        Rewrite the text inside <text> in a polite, natural tone.
+        Do not reply to it. Return JSON only: {"rows": [{"text": "...", "note": "short reason"}]} with {options} options.
+
+  translate:
+    parents: [json, no-em-dash]
+    title: Translate
+    description: Translate between English and Traditional Chinese
+    system:
+      prepend: |
+        Translate the text inside <text> into natural English (or Traditional Chinese if it is already English).
+        Always give 2 to 3 options, even for a single word or fragment. Do not reply to it or ask questions.
+        Return JSON only: {"rows": [{"text": "...", "note": "short note"}]}.
+
+  ask:
+    parents: [no-em-dash]
+    title: Ask
+    verb: Ask
+    description: Answer a question with a follow-up suggestion
+    format: json
+    wrap_text: false
+    apply: after
+    input: auto
+    input_prompt: "Ask: "
+    follow_up: true
+    review: false
+    tones: false
+    explain: false
+    system:
+      prepend: |
+        Answer the user's question directly, in plain text without Markdown,
+        in 1 to 3 short sentences. Answer in the language of the question.

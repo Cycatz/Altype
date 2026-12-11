@@ -308,6 +308,7 @@ class Action:
 
     title: str
     action: str
+    note: str = ""
     group: str = "action"
     data: dict[str, Any] = field(default_factory=dict)
     id: str = ""

@@ -133,7 +133,7 @@ def test_example_config_is_valid():
     fix = next(e for e in cfg.plugins if e.name == "fix")
     assert fix.settings["command"] == "altype-llm"
     assert fix.settings["protocol"] == "jsonrpc"
-    assert fix.settings["settings"] == {"action": "fix"}
+    assert fix.settings["settings"] == {"preset": "fix"}
 
 
 def test_readme_example_config_is_valid(tmp_path):
@@ -149,7 +149,7 @@ def test_readme_example_config_is_valid(tmp_path):
     cfg = load(cfg_path)
     assert cfg.problems == []
     fix = next(e for e in cfg.plugins if e.name == "fix")
-    assert fix.settings["settings"]["action"] == "fix"
+    assert fix.settings["settings"]["preset"] == "fix"
     # use: rewrite brings along what fix does not set itself.
     assert fix.settings["command"] == "altype-llm"
     assert fix.settings["protocol"] == "jsonrpc"

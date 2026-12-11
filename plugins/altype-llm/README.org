@@ -1,0 +1,132 @@
+#+title: altype-llm
+
+=altype-llm= is a standalone LLM command plugin for Altype. It reads your text
+over stdin (JSON-RPC 2.0, JSON Lines, or plain text), calls OpenAI, Anthropic,
+or Gemini, and returns candidates, verdicts, explanations, or follow-up rows.
+
+It has zero imports from =altype=, so you can also run it directly from the
+shell or plug it into other tools.
+
+* Quick start
+
+1. Create =~/.config/altype/plugins/altype-llm/config.yaml= (or set
+   =$ALTYPE_LLM_CONFIG=; legacy =~/.config/altype/llm.yaml= also works):
+
+#+begin_src yaml
+api: anthropic                       # openai | anthropic | gemini
+model: claude-haiku-4-5
+api_key_file: ~/.config/altype/key   # or api_key_command, or ANTHROPIC_API_KEY
+#+end_src
+
+2. List the available presets and test one from the terminal:
+
+#+begin_src sh
+altype-llm --list-presets
+echo "i has a apple" | altype-llm --text fix
+altype try "i has a apple" -p rewrite
+#+end_src
+
+* Built-in presets
+
+# BEGIN: generated llm-presets
+| Preset      | Default title  | Description                                                      |
+|-------------+----------------+------------------------------------------------------------------|
+| =rewrite=   | Rewrite        | Review English and suggest natural rewrites with register badges |
+| =fix=       | Fix grammar    | Fix grammar and spelling while keeping your wording              |
+| =shorten=   | Shorten        | Make text shorter and more direct                                |
+| =polite=    | Make it polite | Rewrite text in a polite, natural tone                           |
+| =translate= | Translate      | Translate between English and Traditional Chinese                |
+| =ask=       | Ask            | Answer a question with a follow-up suggestion                    |
+# END: generated llm-presets
+
+* Custom presets
+
+Define your own presets in =~/.config/altype/plugins/altype-llm/presets.yaml=
+(or under =presets:= in =config.yaml=). Presets compose like =gptel= presets:
+
+- =parents:= inherits from one or more presets left to right.
+- Combinators ={append: ...}=, ={prepend: ...}=, and ={merge: ...}= extend an
+  inherited field instead of replacing it.
+- =system:= and =explain_prompt:= accept inline text, a =.md= or =.txt= file
+  path, a folder containing =SKILL.md= (YAML frontmatter stripped), or a list
+  of both. A relative path in a preset file resolves from that file's folder.
+  In Altype's =settings:=, it resolves from the folder of the plugin's settings
+  file. A path that names no file is an error.
+- An unknown preset name is an error, unless you give your own =system:=
+  prompt. Then the name is just the title.
+
+#+begin_src yaml
+presets:
+  paper-rewrite:
+    parents: [rewrite]
+    title: Rewrite (paper)
+    description: Active voice for technical papers
+    model: claude-sonnet-4-5
+    tone: formal
+    system:
+      append:
+        - ~/.claude/skills/polish-formal/SKILL.md
+        - Prefer short, active sentences.
+
+  tldr:
+    title: TLDR
+    description: One-sentence summary
+    format: text
+    wrap_text: false
+    apply: after
+    system: Summarize the text in one short sentence. Return plain text only.
+#+end_src
+
+Use a preset in =~/.config/altype/config.yaml=:
+
+#+begin_src yaml
+plugins:
+  rewrite:
+    command: altype-llm
+    protocol: jsonrpc
+    settings:
+      preset: rewrite        # `action:` is also accepted for compatibility
+  paper:
+    use: rewrite
+    settings:
+      preset: paper-rewrite
+#+end_src
+
+* Preset switches
+
+Every preset is built from the same switches (no Python needed):
+
+| Switch          | Values / default               | Effect                                                              |
+|-----------------+--------------------------------+---------------------------------------------------------------------|
+| =title=         | preset name                    | Display name in the Altype menu                                     |
+| =description=   | =""=                           | Short description shown under the title in the menu                 |
+| =verb=          | =""=                           | Header prefix before your text (for example, =Rewrite=)             |
+| =format=        | =json= (default), =text=       | Parse structured JSON rows or return plain text                     |
+| =apply=         | =replace= (default), =after=, =insert= | How picking a candidate edits your text                     |
+| =input=         | =text= (default), =prompt=, =auto= | Open an inline prompt when no text is present (=auto=) or always |
+| =input_prompt=  | ="<title>: "=                  | Prompt label shown when =input= opens an inline prompt              |
+| =follow_up=     | =false= (default), =true=      | Ask for a reply plus a clickable follow-up row with turn history    |
+| =review=        | =false= (default), =true=      | Judge the text and show a verdict on "Keep yours"                   |
+| =tones=         | =false= (default), =true=      | Attach register badges (=chat=, =daily=, =formal=, =both=)          |
+| =explain=       | =false=, =true= (JSON presets) | Enable Right-arrow (=altype/details=) explanations                  |
+| =context=       | =0= (default), integer chars   | Include up to N characters before the cursor as read-only context   |
+| =options=       | =3= (default), integer         | Maximum number of candidate rows to return                          |
+| =wrap_text=     | =true= for JSON, =false= for text | Wrap user input in =<text>...</text>= tags                       |
+| =avoid_em_dash= | =true= (default), =false=      | Replace em and en dashes with commas in model output                |
+
+* CLI usage
+
+#+begin_src sh
+altype-llm                       # JSON-RPC 2.0 server over stdio (default)
+altype-llm --jsonl rewrite       # one-shot JSON Lines mode
+altype-llm --text fix            # plain text on stdin -> candidate lines on stdout
+altype-llm --list-presets        # print built-in and user presets
+altype-llm --profile smart ...   # pick a named profile from config.yaml
+altype-llm --config PATH ...     # use a specific config.yaml
+altype-llm --preset-path PATH    # load an extra preset file or folder
+#+end_src
+
+* Further reading
+
+- [[file:../../docs/command-plugins.org][docs/command-plugins.org]]: full Altype command and JSON-RPC 2.0 specification.
+- [[file:../../README.org][README.org]]: Altype installation, quick start, and privacy controls.

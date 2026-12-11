@@ -90,9 +90,10 @@ Most plugins are external commands or shell pipes configured under
 (=text=, =lines=, =jsonl=, =jsonrpc=).
 
 For small in-process Python plugins, drop a =.py= file into
-=~/.config/altype/plugins/=. Altype loads any =Plugin= subclass defined there
-(files starting with =_= are ignored) and reloads it automatically when the
-file changes:
+=~/.config/altype/plugins/= (or point =use: ./my_plugin.py= directly at a file
+in =config.yaml=). Altype loads any =Plugin= subclass defined there (files
+starting with =_= are ignored) and reloads it automatically when the file
+changes:
 
 #+begin_src python
 # ~/.config/altype/plugins/upper.py

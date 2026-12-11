@@ -52,6 +52,7 @@ def with_context(s: PluginSession, text_block: str, chars: int) -> str:
 class Plugin:
     name = ""
     title = ""  # its name in the menu; the plugin's name if empty
+    description = ""  # short description shown under the title in the menu
     verb = ""  # the header's first word before your text: "Rewrite", "Translate"
     # False for a plugin that only helps other plugins' lists through hooks
     # (such as instructions): it opens no list, and the menu leaves it out.

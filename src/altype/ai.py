@@ -342,7 +342,7 @@ class SessionAI:
         ai_cfg = getattr(self._session.config, "ai", {})
         settings = profile_settings(ai_cfg, req.profile)
         if not configured(ai_cfg, req.profile):
-            raise AIError("no AI set up: configure llm.yaml and use altype-llm")
+            raise AIError("no AI set up: configure plugins/altype-llm/config.yaml and use altype-llm")
         messages = [
             {"role": "system", "content": self.clean("\n\n".join(p.strip() for p in req.system if p and p.strip()))},
             {"role": "user", "content": self.clean(req.user)},

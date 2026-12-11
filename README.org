@@ -74,8 +74,8 @@ changes in place, fcitx5, the daemon, and the module all work.
 
 ** 3. Set up and try the LLM
 
-Create =~/.config/altype/llm.yaml= for =altype-llm= (OpenAI, Anthropic,
-Gemini, or any OpenAI-compatible server):
+Create =~/.config/altype/plugins/altype-llm/config.yaml= for =altype-llm=
+(OpenAI, Anthropic, Gemini, or any OpenAI-compatible server):
 
 #+begin_src yaml
 api: anthropic                       # openai | anthropic | gemini
@@ -143,13 +143,13 @@ plugins:
     command: altype-llm
     protocol: jsonrpc
     settings:
-      action: rewrite
+      preset: rewrite
 
   # 2. Reuse a plugin with `use:` (deep-merges `settings:`)
   fix:
     use: rewrite
     settings:
-      action: fix
+      preset: fix
 
   # 3. Call an AI coding agent CLI directly
   claude-polish:
@@ -187,12 +187,15 @@ rules:
     when: {app: "thunderbird|mutt"}
     plugins:
       rewrite:
-        system: "Rewrite in a formal, polite tone."
+        settings:
+          tone: formal
   git-commit:
     when: {program: "^(n?vim|hx)$", args: COMMIT_EDITMSG}
     plugins:
       rewrite:
-        add_instructions: [commit-style]
+        settings:
+          system:
+            append: "Write concise imperative commit messages."
 #+end_src
 
 Altype handles reading text from the app, finding the sentence or word, masking
@@ -241,12 +244,16 @@ your desktop, switch to Altype's fcitx5 theme, or try IBus, see
   and =rules:= schema (auto-generated from code).
 - [[file:docs/command-plugins.org][docs/command-plugins.org]]: =command:=,
   =pipe:=, JSONL, JSON-RPC 2.0, =use:=, =altype-llm=, and Emacs =gptel= guide.
+- [[file:plugins/altype-llm/README.org][plugins/altype-llm/README.org]]:
+  standalone =altype-llm= config, built-in presets, custom presets, and switches.
 - [[file:docs/how-it-works.org][docs/how-it-works.org]]: architecture, Wayland
   input handling, window detection, and Python plugin API.
 - [[file:docs/agent-setup.md][docs/agent-setup.md]]: step-by-step setup guide
   for AI coding agents.
 - [[file:docs/agent-plugins.md][docs/agent-plugins.md]]: how an AI coding agent
   writes and tests a plugin with you.
+- [[file:CHANGELOG.org][CHANGELOG.org]]: what changed in each version, and how to
+  upgrade.
 - [[file:example/][example/]]: annotated sample configs, and
   [[file:example/plugins/netspeak/][a NetSpeak phrase plugin]].
 
