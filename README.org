@@ -13,6 +13,10 @@ Pick a plugin, then pick an option to replace your text in place.
 *Platform:* Linux, with fcitx5 (IBus support is experimental). Altype does not
 run on macOS or Windows yet.
 
+*Keeps your input method:* Altype adds itself to fcitx5 as a module. Rime,
+Mozc, Hangul, or a plain keyboard keep working as before, with the same keys.
+Only =Alt+/= is new, and =make uninstall= removes Altype again.
+
 *Privacy:* Altype sends nothing while you type. Only when you press a trigger
 key does it read the text at your cursor, and only the plugin you picked gets it.
 
