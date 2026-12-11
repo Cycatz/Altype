@@ -109,11 +109,16 @@ else
   echo "Enable fcitx5 in your desktop settings (see docs/input-method-setup.org)."
 fi
 
-cat <<'EOF'
-
-Done. Next steps:
-  1. Create ~/.config/altype/plugins/altype-llm/config.yaml with your API provider and model (see example/llm.yaml).
-  2. Run: altype check
-  3. Test in the terminal: altype try "i cant sleep tonight" -p rewrite
-  4. Press Alt+/ in any app to open the plugin menu.
-EOF
+# On a reinstall or `make update`, the LLM config is already there: skip
+# the step that asks you to create it.
+cfg_dir="${XDG_CONFIG_HOME:-$HOME/.config}/altype"
+echo
+echo "Done. Next steps:"
+n=1
+if [ ! -f "$cfg_dir/plugins/altype-llm/config.yaml" ] && [ ! -f "$cfg_dir/llm.yaml" ] && [ -z "${ALTYPE_LLM_CONFIG:-}" ]; then
+  echo "  $n. Create ~/.config/altype/plugins/altype-llm/config.yaml with your API provider and model (see example/llm.yaml)."
+  n=$((n + 1))
+fi
+echo "  $n. Run: altype check"; n=$((n + 1))
+echo "  $n. Test in the terminal: altype try \"i cant sleep tonight\" -p rewrite"; n=$((n + 1))
+echo "  $n. Press Alt+/ in any app to open the plugin menu."

@@ -1,4 +1,4 @@
-.PHONY: build install install-ibus uninstall check theme
+.PHONY: build install update install-ibus uninstall check theme
 
 PKG_CONFIG_PATH := $(HOME)/.local/lib64/pkgconfig:$(HOME)/.local/lib/pkgconfig:$(PKG_CONFIG_PATH)
 
@@ -8,6 +8,13 @@ build:
 
 install:
 	./tools/install.sh
+
+# Pull the latest code, then reinstall: the fcitx5 module needs a rebuild and
+# the service a restart. Stops if the pull cannot fast-forward.
+update:
+	@before="$$(altype --version 2>/dev/null || echo 'altype (not installed)')"; \
+	git pull --ff-only && $(MAKE) install && \
+	echo && echo "$$before -> $$(altype --version)"
 
 install-ibus:
 	uv run python tools/install_ibus_rime.py

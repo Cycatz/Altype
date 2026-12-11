@@ -54,8 +54,9 @@ starts its user service, builds the fcitx5 module, and reloads fcitx5.
 If fcitx5 is not running yet, enable it first (see
 [[file:docs/input-method-setup.org][docs/input-method-setup.org]]). To install the
 dependencies yourself, or for another distro, see
-[[file:docs/manual-install.org][docs/manual-install.org]]. =make uninstall=
-removes everything again, but keeps your config.
+[[file:docs/manual-install.org][docs/manual-install.org]]. =make update= pulls
+the latest code and reinstalls (check the version with =altype --version=).
+=make uninstall= removes everything again, but keeps your config.
 
 ** 2. Try it with a local command
 

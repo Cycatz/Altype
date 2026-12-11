@@ -153,3 +153,15 @@ def test_readme_example_config_is_valid(tmp_path):
     # use: rewrite brings along what fix does not set itself.
     assert fix.settings["command"] == "altype-llm"
     assert fix.settings["protocol"] == "jsonrpc"
+
+
+def test_altype_version_flag(capsys):
+    import pytest
+
+    from altype import __version__
+    from altype.cli import main
+
+    with pytest.raises(SystemExit) as e:
+        main(["--version"])
+    assert e.value.code == 0
+    assert capsys.readouterr().out.strip() == f"altype {__version__}"

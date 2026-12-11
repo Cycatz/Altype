@@ -9,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from . import __version__
 from .config import config_path
 
 
@@ -76,6 +77,7 @@ def show_sent(sent: list[dict]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="altype", description="Inline help for text you type or select, in any app.")
+    parser.add_argument("--version", action="version", version=f"altype {__version__}")
     parser.add_argument("--config", type=Path, help=f"default: {config_path()}")
     sub = parser.add_subparsers(dest="command", required=True)
     p_serve = sub.add_parser("serve", help="run the daemon front ends talk to")
