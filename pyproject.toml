@@ -1,6 +1,6 @@
 [project]
 name = "altype"
-version = "0.1.0"
+version = "0.2.0"
 description = "Inline help for text you type or select, in any app. Works like your input method's candidate window."
 readme = {file = "README.org", content-type = "text/plain"}
 license = "MIT"
