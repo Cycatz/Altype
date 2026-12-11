@@ -37,6 +37,7 @@ BUILTIN_ORDER = ("rewrite", "fix", "shorten", "polite", "translate", "ask")
 
 COMBINATOR_KEYS = frozenset({"append", "prepend", "merge"})
 PROMPT_FIELDS = frozenset({"system", "explain_prompt"})
+PRESET_SUFFIXES = (".yaml", ".yml")
 FRONTMATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---(?:\s*\n|\Z)", re.S)
 
 DEFAULT_PRESET_STATE: dict[str, Any] = {
@@ -70,7 +71,6 @@ _CONFIG_META_KEYS = frozenset({
     "default",
     "presets",
     "preset_paths",
-    "preset_dirs",
 })
 
 _YAML_CACHE: dict[Path, tuple[int, Any]] = {}
@@ -270,7 +270,7 @@ def apply_overlay(
     """Overlay `overlay` onto `base` with gptel-style replace/append/prepend/merge."""
     out = copy.deepcopy(base)
     for k, v in overlay.items():
-        if k in ("parents", "preset", "action", "preset_paths", "preset_dirs"):
+        if k in ("parents", "preset", "action", "preset_paths"):
             continue
         val = _resolve_prompt_value(v, source_dir) if k in PROMPT_FIELDS else v
         if _is_combinator(val):
@@ -280,39 +280,15 @@ def apply_overlay(
     return out
 
 
-def _parse_markdown_preset(path: Path) -> dict[str, Any]:
-    raw_text = path.read_text(encoding="utf-8")
-    meta: dict[str, Any] = {}
-    body = raw_text
-    m = FRONTMATTER_RE.match(raw_text)
-    if m:
-        parsed = yaml.safe_load(m.group(1))
-        if parsed is not None:
-            if not isinstance(parsed, dict):
-                raise PresetError(f"{path.name}: frontmatter must be a YAML mapping")
-            meta = dict(parsed)
-        body = raw_text[m.end() :]
-    body = body.strip()
-    if body:
-        sys_val = meta.get("system")
-        if sys_val is None or sys_val == "":
-            meta["system"] = body
-        elif isinstance(sys_val, str) and sys_val.strip().lower() in ("append", "prepend"):
-            meta["system"] = {sys_val.strip().lower(): body}
-        elif isinstance(sys_val, str):
-            meta["system"] = f"{sys_val.strip()}\n\n{body}"
-    return meta
-
-
 def _load_presets_from_file(path: Path) -> list[_PresetDef]:
-    """Load one or many presets from a `.yaml`/`.yml` or `.md` file."""
-    suffix = path.suffix.lower()
+    """Load one or many presets from a `.yaml` or `.yml` file."""
+    if path.suffix.lower() not in PRESET_SUFFIXES:
+        raise PresetError(
+            f"{path.name}: preset files are YAML (.yaml or .yml); "
+            "for a prompt in a file, use system: {append: <file>}"
+        )
     src = str(path)
     sdir = path.parent
-    if suffix == ".md":
-        raw = _parse_markdown_preset(path)
-        name = str(raw.get("name") or path.stem)
-        return [_PresetDef(name=name, raw=raw, source=src, source_dir=sdir)]
 
     data = _read_yaml_cached(path)
     if data is None:
@@ -418,9 +394,10 @@ class PresetRegistry:
             for pdef in _load_presets_from_file(src):
                 self._register(pdef)
         elif src.is_dir():
+            # Only YAML: a folder of presets often holds their prompt files too.
             files = sorted(
-                (p for p in src.iterdir() if p.is_file() and p.suffix.lower() in (".yaml", ".yml", ".md")),
-                key=lambda p: (p.stem, (".yaml", ".yml", ".md").index(p.suffix.lower())),
+                (p for p in src.iterdir() if p.is_file() and p.suffix.lower() in PRESET_SUFFIXES),
+                key=lambda p: (p.stem, PRESET_SUFFIXES.index(p.suffix.lower())),
             )
             for p in files:
                 for pdef in _load_presets_from_file(p):
@@ -511,12 +488,12 @@ def make_registry(
     base_dir: Path | None = None,
 ) -> PresetRegistry:
     req_settings = req_settings or {}
+    if "preset_dirs" in req_settings or "preset_dirs" in base_ai:
+        raise PresetError("preset_dirs: was removed, use preset_paths: (it takes files and folders)")
     raw_paths = (
         list(cli_preset_paths or [])
         + str_list(req_settings.get("preset_paths"))
-        + str_list(req_settings.get("preset_dirs"))
         + str_list(base_ai.get("preset_paths"))
-        + str_list(base_ai.get("preset_dirs"))
     )
     extra_paths = _expand_paths(raw_paths, base_dir)
     inline = base_ai.get("presets") if isinstance(base_ai.get("presets"), dict) else None

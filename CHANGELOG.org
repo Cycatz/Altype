@@ -1,5 +1,18 @@
 #+title: Changelog
 
+* Unreleased
+
+Two preset features were removed. The docs never mentioned them, and both now
+show a clear error:
+
+- =preset_dirs:=. Use =preset_paths:=, which takes files and folders.
+- Markdown preset files (a =.md= file with the preset in its frontmatter).
+  Write presets in YAML. For a prompt in a file, use
+  =system: {append: ./voice.md}=. A preset folder now reads only its =.yaml=
+  and =.yml= files, so prompt files can sit next to the presets.
+
+The =altype-llm= README has a new "Common recipes" section.
+
 * 0.2.0
 
 =altype-llm= now lives in its own package (=plugins/altype-llm/=) and builds

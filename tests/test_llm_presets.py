@@ -176,3 +176,22 @@ def test_extension_reaches_ask_through_jsonrpc(home: Path, monkeypatch):
     monkeypatch.setattr(sys, "stdout", io.StringIO())
     assert llm_cli.main([], transport=fake) == 0
     assert seen and seen[0].count("Be brief.") == 1
+
+
+# -- removed features give a clear error ---------------------------------------
+
+
+def test_preset_dirs_was_removed(home: Path):
+    with pytest.raises(presets.PresetError, match="preset_dirs: was removed, use preset_paths:"):
+        resolve(home, {"preset": "fix", "preset_dirs": [str(home)]})
+
+
+def test_markdown_preset_file_is_an_error_but_prompt_files_in_a_folder_are_fine(home: Path, tmp_path: Path):
+    folder = tmp_path / "mine"
+    folder.mkdir()
+    (folder / "presets.yaml").write_text("presets:\n  mine:\n    parents: [fix]\n    system: {append: ./voice.md}\n")
+    (folder / "voice.md").write_text("---\nname: voice\n---\nVoice line.\n")  # a prompt, not a preset
+    _name, state = resolve(home, {"preset": "mine", "preset_paths": [str(folder)]})
+    assert state["system"].endswith("Voice line.")
+    with pytest.raises(presets.PresetError, match="voice.md: preset files are YAML"):
+        resolve(home, {"preset": str(folder / "voice.md")})
