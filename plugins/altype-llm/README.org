@@ -93,6 +93,104 @@ plugins:
       preset: paper-rewrite
 #+end_src
 
+* Common recipes
+
+Each recipe goes in =~/.config/altype/plugins/altype-llm/presets.yaml=, unless
+it says otherwise. The tests load these blocks from this file, so they work as
+written.
+
+** Add a line to a built-in preset
+
+Name the preset after the built-in one, and list that name in =parents:=. The
+built-in prompt comes first, then your line:
+
+#+name: recipe-extend-builtin
+#+begin_src yaml
+presets:
+  rewrite:
+    parents: [rewrite]
+    system:
+      append: Prefer British spelling.
+#+end_src
+
+Every preset that builds on =rewrite= gets your line too.
+
+** Make a variant under a new name
+
+#+name: recipe-variant
+#+begin_src yaml
+presets:
+  formal-rewrite:
+    parents: [rewrite]
+    title: Rewrite (formal)
+    tone: formal
+#+end_src
+
+Then add it to the menu in =~/.config/altype/config.yaml=:
+
+#+name: recipe-variant-config
+#+begin_src yaml
+plugins:
+  rewrite:
+    command: altype-llm
+    protocol: jsonrpc
+    settings:
+      preset: rewrite
+  formal:
+    use: rewrite
+    settings:
+      preset: formal-rewrite
+#+end_src
+
+** Keep a long prompt in its own file
+
+A relative path starts from the folder of the file that names it, here the
+folder of =presets.yaml=:
+
+#+name: recipe-prompt-file
+#+begin_src yaml
+presets:
+  my-voice:
+    parents: [rewrite]
+    title: Rewrite (my voice)
+    system:
+      append: ./voice.md
+#+end_src
+
+If =voice.md= is missing, the preset shows an error. It never sends the path
+as the prompt.
+
+** Make a plain-text preset
+
+=format: text= returns one row with the model's text. =apply: after= puts it
+after your text, so your text stays:
+
+#+name: recipe-plain-text
+#+begin_src yaml
+presets:
+  tldr:
+    title: TLDR
+    format: text
+    apply: after
+    system: Summarize the text in one short sentence. Return plain text only.
+#+end_src
+
+** Change a preset only in some apps
+
+This goes in =~/.config/altype/config.yaml=. In Thunderbird, =rewrite= uses a
+formal tone:
+
+#+name: recipe-per-app
+#+begin_src yaml
+rules:
+  email:
+    when: {app: thunderbird}
+    plugins:
+      rewrite:
+        settings:
+          tone: formal
+#+end_src
+
 * Preset switches
 
 Every preset is built from the same switches (no Python needed):
