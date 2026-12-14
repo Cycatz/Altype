@@ -597,3 +597,99 @@ def test_file_ref_also_in_preset_paths_applies_once(tmp_path: Path):
     _name, state = presets.resolve_effective({"preset_paths": [str(mine)]}, {"preset": str(mine)}, base_dir=tmp_path)
     assert state["system"].count("Mine.") == 1
     assert state["system"].startswith("You help")
+
+
+# A real broken reply: "right" holds two strings joined by "or".
+BROKEN_REWRITE = """{
+  "review": {
+    "ok": false,
+    "comment": "Missing words and unclear structure. Needs a verb and clearer phrasing.",
+    "mistake": {
+      "wrong": "how much 300 can be used for how long",
+      "right": "How long will 300 last?" or "How long can I use 300 for?",
+      "rule": "Add a main verb and clarify the subject and object"
+    }
+  },
+  "options": [
+    {"text": "How long will 300 last?", "note": "Direct, assumes 300 is money or resources", "register": "chat"},
+    {"text": "How long can I use 300 for?", "note": "Clearer about duration of usage", "register": "chat"},
+    {"text": "What is the duration of 300?", "note": "More formal phrasing for documents", "register": "formal"}
+  ]
+}"""
+
+
+def test_broken_json_keeps_the_options_that_still_read():
+    rows = llm_cli.run_request(
+        {"text": "how much 300 can be used for how long"}, "rewrite", "", "", {},
+        transport=lambda s, m, t: BROKEN_REWRITE,
+    )
+    texts = [r.get("text") for r in rows if "text" in r]
+    assert texts == ["How long will 300 last?", "How long can I use 300 for?", "What is the duration of 300?"]
+    assert not any("{" in t for t in texts)
+    verdicts = [r["verdict"] for r in rows if "verdict" in r]
+    assert all(v["ok"] is False and "Missing words" in v["comment"] for v in verdicts)
+
+
+def test_broken_json_with_nothing_to_keep_is_never_a_row_to_pick():
+    rows = llm_cli.run_request(
+        {"text": "hi"}, "rewrite", "", "", {},
+        transport=lambda s, m, t: '{"options": [{"text": "Hi" "there"}',
+    )
+    assert rows == [{"info": "altype-llm: the AI's reply was broken JSON. Try again."}]
+
+
+GOOD_REWRITE = json.dumps({
+    "review": {"ok": False, "comment": "Needs a verb.",
+               "mistake": {"wrong": "can be used for", "right": "will last", "rule": "Add a main verb"}},
+    "options": [{"text": "How long will 300 last?", "note": "direct", "register": "chat"}],
+})
+
+
+def test_broken_reply_is_asked_again_with_the_problem():
+    sent: list[list[dict]] = []
+    replies = iter([BROKEN_REWRITE, GOOD_REWRITE])
+
+    def fake(settings, messages, max_tokens):
+        sent.append(messages)
+        return next(replies)
+
+    rows = llm_cli.run_request({"text": "how much 300 can be used"}, "rewrite", "", "", {}, transport=fake)
+    assert len(sent) == 2
+    retry = sent[1]
+    assert retry[-2] == {"role": "assistant", "content": BROKEN_REWRITE}
+    assert "not valid JSON" in retry[-1]["content"]
+    assert [r["text"] for r in rows if "text" in r] == ["How long will 300 last?"]
+
+
+@pytest.mark.parametrize("bad, problem", [
+    ({"options": "How long will 300 last?"}, '"options" must be a list'),
+    ({"options": [{"text": ["a", "b"]}]}, 'option 1 must be an object with a non-empty "text" string'),
+    ({"review": {"ok": "no"}, "options": [{"text": "a"}]}, '"ok" must be true, false, or null'),
+    ({"review": {"ok": False, "mistake": {"right": ["a", "b"]}}, "options": [{"text": "a"}]},
+     '"right" in "mistake" must be one string'),
+])
+def test_valid_json_in_the_wrong_shape_is_asked_again(bad, problem):
+    sent: list[list[dict]] = []
+    replies = iter([json.dumps(bad), GOOD_REWRITE])
+
+    def fake(settings, messages, max_tokens):
+        sent.append(messages)
+        return next(replies)
+
+    llm_cli.run_request({"text": "x"}, "rewrite", "", "", {}, transport=fake)
+    assert len(sent) == 2
+    assert problem in sent[1][-1]["content"]
+
+
+def test_good_reply_is_not_checked_twice():
+    sent = []
+    llm_cli.run_request({"text": "x"}, "rewrite", "", "", {},
+                        transport=lambda s, m, t: sent.append(m) or GOOD_REWRITE)
+    assert len(sent) == 1
+
+
+def test_the_instruction_asks_for_one_fix():
+    seen = []
+    llm_cli.run_request({"text": "x"}, "rewrite", "", "", {},
+                        transport=lambda s, m, t: seen.append(m) or GOOD_REWRITE)
+    assert 'never two joined by "or"' in seen[0][0]["content"]

@@ -22,7 +22,7 @@ import re
 import sys
 import textwrap
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import yaml
 
@@ -72,7 +72,7 @@ null and leave the comment empty; still give the options.
 
 If ok is false, also describe the main mistake in "mistake":
 - "wrong": the exact wrong words from the user's text, at most 4 words
-- "right": what to write instead
+- "right": what to write instead, as one string (one fix only; never two joined by "or")
 - "rule": the general rule in at most 10 words
 If ok is not false, set "mistake" to null."""
 
@@ -239,29 +239,84 @@ def _build_messages(
     return system, user
 
 
+def check_reply(data: dict[str, Any], *, review: bool = False, follow_up: bool = False) -> str | None:
+    """What is wrong with a parsed reply, in words the AI can act on, or
+    None when it is usable."""
+    if follow_up:
+        if not isinstance(data.get("reply") or data.get("text"), str):
+            return '"reply" must be one string'
+        return None
+    items = data.get("options", data.get("rows"))
+    if not isinstance(items, list) or not items:
+        return '"options" must be a list with at least one option'
+    for i, item in enumerate(items, 1):
+        if not isinstance(item, dict) or not isinstance(item.get("text"), str) or not item["text"].strip():
+            return f'option {i} must be an object with a non-empty "text" string'
+        for key in ("note", "register"):
+            if key in item and not isinstance(item[key], str):
+                return f'"{key}" in option {i} must be one string'
+    if review:
+        rv = data.get("review")
+        if not isinstance(rv, dict):
+            return '"review" must be an object'
+        if rv.get("ok") not in (True, False, None):
+            return '"ok" must be true, false, or null'
+        if not isinstance(rv.get("comment", ""), str):
+            return '"comment" must be one string'
+        mistake = rv.get("mistake")
+        if mistake is not None:
+            if not isinstance(mistake, dict):
+                return '"mistake" must be an object or null'
+            for key, value in mistake.items():
+                if not isinstance(value, str):
+                    return f'"{key}" in "mistake" must be one string'
+    return None
+
+
 def _call_json(
     call: transports.Transport,
     settings: dict[str, Any],
     system: str,
     user: str,
     max_tokens: int,
+    check: Callable[[dict[str, Any]], str | None] | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
+    """Asks for JSON and checks the reply. On a broken or wrong reply, asks
+    once more and says what was wrong. If that fails too, keeps the best of
+    the two: a reply that parses, else what still reads in a broken one."""
+
+    def read(raw: str) -> tuple[dict[str, Any] | None, str | None]:
+        try:
+            data = transports.parse_json(raw)
+        except transports.AIError as e:
+            return None, str(e).removeprefix("the AI's ").replace("JSON is broken", "reply is not valid JSON")
+        return data, check(data) if check else None
+
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     raw = call(settings, messages, max_tokens).strip()
     if not raw:
         return None, ""
-    try:
-        return transports.parse_json(raw), raw
-    except transports.AIError:
-        retry = [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user + "\n\nReply with JSON only."},
-        ]
-        raw2 = call(settings, retry, max_tokens).strip()
-        try:
-            return transports.parse_json(raw2), raw2
-        except transports.AIError:
-            return None, raw
+    data, problem = read(raw)
+    if problem is None:
+        return data, raw
+    retry = messages + [
+        {"role": "assistant", "content": raw},
+        {"role": "user", "content": (
+            f"Your reply has a problem: {problem}. Send the whole reply again as valid "
+            "JSON only, in the same format. Every value is one string, list, or object."
+        )},
+    ]
+    raw2 = call(settings, retry, max_tokens).strip()
+    data2, problem2 = read(raw2) if raw2 else (None, "empty")
+    if problem2 is None:
+        return data2, raw2
+    for d, r in ((data2, raw2), (data, raw)):
+        if d is not None:
+            return d, r
+    for r in (raw2, raw):
+        if r and (salvaged := transports.salvage_json(r)) is not None:
+            return salvaged, r
+    return None, raw
 
 
 # Settings and flags that 0.2.0 removed. They used to add instruction files
@@ -283,6 +338,17 @@ def removed_warnings(
 
 def _info_rows(msgs: list[str]) -> list[dict[str, Any]]:
     return [{"info": f"altype-llm: {m}", "lines": [REMOVED_HINT]} for m in msgs]
+
+
+def _fallback_rows(raw: str, with_apply: Any, avoid_em_dash: bool, tag: str) -> list[dict[str, Any]]:
+    """The reply when it gave no usable JSON. Plain prose becomes one row;
+    broken JSON never does, since picking it would type the JSON into
+    your text."""
+    if not raw:
+        return []
+    if transports.looks_like_json(raw):
+        return [{"info": "altype-llm: the AI's reply was broken JSON. Try again."}]
+    return [with_apply({"text": _clean_text(raw, avoid_em_dash), "tag": tag})]
 
 
 def run_request(
@@ -358,7 +424,7 @@ def _run_request(
     system, user = _build_messages(req, text, state, talk=talk)
 
     if follow_up_on:
-        data, raw = _call_json(call, state, system, user, max_tokens)
+        data, raw = _call_json(call, state, system, user, max_tokens, lambda d: check_reply(d, follow_up=True))
         if data is not None:
             reply_raw = str(data.get("reply") or data.get("text") or "").strip()
             follow_raw = str(data.get("follow_up") or "").strip()
@@ -380,10 +446,10 @@ def _run_request(
                 })
             if out:
                 return out
-        return [with_apply({"text": _clean_text(raw, avoid_em_dash), "tag": tag or primary_name or "llm"})] if raw else []
+        return _fallback_rows(raw, with_apply, avoid_em_dash, tag or primary_name or "llm")
 
     if fmt == "json":
-        data, raw = _call_json(call, state, system, user, max_tokens)
+        data, raw = _call_json(call, state, system, user, max_tokens, lambda d: check_reply(d, review=review_on))
         if data is not None:
             out = []
             review = data.get("review")
@@ -418,7 +484,7 @@ def _run_request(
                         out.append(with_apply(row))
             if out:
                 return out
-        return [with_apply({"text": _clean_text(raw, avoid_em_dash), "tag": tag or primary_name or "llm"})] if raw else []
+        return _fallback_rows(raw, with_apply, avoid_em_dash, tag or primary_name or "llm")
 
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     raw = call(state, messages, max_tokens).strip()

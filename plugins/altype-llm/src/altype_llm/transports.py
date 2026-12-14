@@ -262,3 +262,58 @@ def parse_json(text: str) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise AIError("the AI's JSON is not an object")
     return data
+
+
+_STR = r'"((?:[^"\\]|\\.)*)"'
+
+
+def looks_like_json(text: str) -> bool:
+    """True for a reply meant as JSON, even a broken one."""
+    s = text.lstrip()
+    return s.startswith(("{", "```")) or bool(re.search(r'"(options|rows|review|reply)"\s*:', text))
+
+
+def _unquote(s: str) -> str:
+    try:
+        return json.loads(f'"{s}"')
+    except json.JSONDecodeError:
+        return s
+
+
+def _field(body: str, key: str) -> str | None:
+    m = re.search(rf'"{key}"\s*:\s*' + _STR, body)
+    return _unquote(m.group(1)) if m else None
+
+
+def salvage_json(text: str) -> dict[str, Any] | None:
+    """Best effort for broken JSON, such as a value written as
+    "a" or "b". Keeps each option that is valid JSON by itself, and the
+    review's ok and comment; drops the rest. None when nothing is left."""
+    out: dict[str, Any] = {}
+    m = re.search(r'"(options|rows)"\s*:\s*\[', text)
+    if m:
+        items = []
+        for obj in re.finditer(r"\{[^{}]*\}", text[m.end():]):
+            # Only an option that is valid JSON by itself: a broken one
+            # could give half its text.
+            try:
+                item = json.loads(obj.group(0))
+            except json.JSONDecodeError:
+                continue
+            if isinstance(item, dict) and isinstance(item.get("text"), str):
+                items.append(item)
+        if items:
+            out["options"] = items
+    reply = _field(text, "reply")
+    if reply is not None:
+        out["reply"] = reply
+    if not out:
+        return None
+    review: dict[str, Any] = {}
+    if ok := re.search(r'"ok"\s*:\s*(true|false|null)', text):
+        review["ok"] = {"true": True, "false": False}.get(ok.group(1))
+    if (comment := _field(text, "comment")) is not None:
+        review["comment"] = comment
+    if review:
+        out["review"] = review
+    return out
