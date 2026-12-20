@@ -291,12 +291,58 @@ def _yaml_problem(e: yaml.YAMLError, text: str) -> str:
     return f"{where}{getattr(e, 'problem', None) or 'not valid YAML'}{hint}"
 
 
+KEY_MODIFIERS = ("Control", "Alt", "Shift", "Super", "Hyper")
+MODIFIER_CANON = {m.lower(): m for m in KEY_MODIFIERS}
+MODIFIER_ALIASES = {
+    "ctrl": "Control",
+    "ctl": "Control",
+    "win": "Super",
+    "windows": "Super",
+    "cmd": "Super",
+    "command": "Super",
+    "option": "Alt",
+    "opt": "Alt",
+}
+
+
 def _key_list(value: Any) -> list[str] | None:
     if isinstance(value, str):
         return [value]
     if isinstance(value, list) and all(isinstance(v, (str, int)) for v in value):
         return [str(v) for v in value]
     return None
+
+
+def _check_keys(keys: list[str], where: str, section: str, name: str) -> tuple[list[str], list[str]]:
+    valid: list[str] = []
+    problems: list[str] = []
+    for key in keys:
+        if not key.strip():
+            problems.append(f"{where}: {section}.{name}: key cannot be empty")
+            continue
+        if "+" not in key:
+            valid.append(key)
+            continue
+        if key == "+" or key.endswith("++"):
+            problems.append(f"{where}: {section}.{name}: {key!r} is missing a key name after '+' (use 'plus' for the + key)")
+            continue
+        *mods, sym = key.split("+")
+        key_problems: list[str] = []
+        for mod in mods:
+            if not mod:
+                key_problems.append(f"{where}: {section}.{name}: {key!r} has an empty modifier before '+'")
+                continue
+            if mod not in KEY_MODIFIERS:
+                fix = MODIFIER_CANON.get(mod.lower()) or MODIFIER_ALIASES.get(mod.lower())
+                hint = f" (use {fix})" if fix else did_you_mean(mod, KEY_MODIFIERS)
+                key_problems.append(f"{where}: {section}.{name}: {key!r} has unknown modifier {mod!r}{hint}")
+        if not sym.strip():
+            key_problems.append(f"{where}: {section}.{name}: {key!r} is missing a key name after '+'")
+        if key_problems:
+            problems += key_problems
+        else:
+            valid.append(key)
+    return valid, problems
 
 
 def load(path: Path | None = None) -> Config:
@@ -330,7 +376,9 @@ def load(path: Path | None = None) -> Config:
         if keys_list is None:
             problems.append(f"{where}: triggers.{name}: must be a key or a list of keys")
         else:
-            opens[str(name)] = keys_list
+            valid_keys, key_problems = _check_keys(keys_list, where, "triggers", str(name))
+            opens[str(name)] = valid_keys
+            problems += key_problems
 
     # keys
     keys = {k: list(v) for k, v in DEFAULT_KEYS.items()}
@@ -343,7 +391,10 @@ def load(path: Path | None = None) -> Config:
         if keys_list is None:
             problems.append(f"{where}: keys.{action}: must be a key or a list of keys")
         else:
-            keys[str(action)] = keys_list  # plugins may add actions, so any name is allowed
+            valid_keys, key_problems = _check_keys(keys_list, where, "keys", str(action))
+            problems += key_problems
+            if valid_keys or str(action) not in DEFAULT_KEYS:
+                keys[str(action)] = valid_keys  # plugins may add actions, so any name is allowed
 
     # privacy: never_send rules and secret masking (applies to every plugin)
     privacy = data.get("privacy") or {}

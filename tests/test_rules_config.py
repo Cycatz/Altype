@@ -49,6 +49,30 @@ def test_config_imports_plugin_files(tmp_path):
     assert cfg.plugins[0].path == tmp_path / "sub" / "dict.yaml"
 
 
+def test_config_checks_key_modifiers(tmp_path):
+    (tmp_path / "config.yaml").write_text(
+        "triggers:\n  menu: [Ctrl+Alt+slash, ALT+period, Alt+, 'Alt+ ', +, Alt++, '', Control+Alt+slash]\n"
+        "keys:\n  close: [Escape, Meta+g, Control+g]\n"
+        "  pick: [Meta+Return]\n"
+        "plugins:\n  menu: {}\n"
+    )
+    cfg = load(tmp_path / "config.yaml")
+    assert cfg.problems == [
+        "config.yaml: triggers.menu: 'Ctrl+Alt+slash' has unknown modifier 'Ctrl' (use Control)",
+        "config.yaml: triggers.menu: 'ALT+period' has unknown modifier 'ALT' (use Alt)",
+        "config.yaml: triggers.menu: 'Alt+' is missing a key name after '+'",
+        "config.yaml: triggers.menu: 'Alt+ ' is missing a key name after '+'",
+        "config.yaml: triggers.menu: '+' is missing a key name after '+' (use 'plus' for the + key)",
+        "config.yaml: triggers.menu: 'Alt++' is missing a key name after '+' (use 'plus' for the + key)",
+        "config.yaml: triggers.menu: key cannot be empty",
+        "config.yaml: keys.close: 'Meta+g' has unknown modifier 'Meta'",
+        "config.yaml: keys.pick: 'Meta+Return' has unknown modifier 'Meta'",
+    ]
+    assert cfg.open == {"menu": ["Control+Alt+slash"]}
+    assert cfg.keys["close"] == ["Escape", "Control+g"]
+    assert cfg.keys["pick"] == ["Return", "KP_Enter"]
+
+
 def test_config_problems_name_their_file(tmp_path):
     (tmp_path / "bad.yaml").write_text("when: {program: ^n?vim$}\n")
     (tmp_path / "config.yaml").write_text(
